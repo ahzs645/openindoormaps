@@ -75,7 +75,11 @@ class Cache {
     return this.entries.delete(String(url));
   }
 }
-async function worker(http: Map<string, Uint8Array>, evict = false) {
+async function worker(
+  http: Map<string, Uint8Array>,
+  evict = false,
+  scopeBase = base,
+) {
   const handlers = new Map<string, (event: unknown) => void>();
   const stores = new Map<string, Cache>();
   const requests: string[] = [];
@@ -97,7 +101,7 @@ async function worker(http: Map<string, Uint8Array>, evict = false) {
     },
   };
   const self = {
-    registration: { scope: base },
+    registration: { scope: scopeBase },
     clients: { async claim() {} },
     async skipWaiting() {},
     addEventListener(type: string, callback: (event: unknown) => void) {
@@ -153,7 +157,7 @@ async function worker(http: Map<string, Uint8Array>, evict = false) {
     };
     handlers.get("message")!({
       data: { kind: "OIM_VISITOR_SHELL_PREPARE", requestId },
-      source: { url: base + "projects/visitor" },
+      source: { url: scopeBase + "projects/visitor" },
       ports: [port],
       waitUntil(value: Promise<unknown>) {
         completion = value;
@@ -529,6 +533,137 @@ test("app updates reuse unchanged verified files and retain at most two complete
       ).response!.text(),
       '<!doctype html>verified build 3<script type="module" src="/openindoormaps/assets/app.js"></script>',
     );
+  } finally {
+    await rm(f.directory, { recursive: true, force: true });
+  }
+});
+
+test("campus shell admits only the bundled viewer binary across base paths", async () => {
+  const f = await fixture();
+  const atlas = "assets/atlas-q9A_b7-h.bin";
+  const unrelated = "assets/atlas-NoImport.bin";
+  const viewer = "assets/campus-view-xy12tt90.js";
+  try {
+    for (const [name, contents] of Object.entries({
+      "index.html": '<script type="module" src="./assets/app.js"></script>',
+      [viewer]: 'new URL("./atlas-q9A_b7-h.bin",import.meta.url);',
+      [atlas]: "compressed campus plan",
+      [unrelated]: "unused older build",
+      "assets/room.bin": "private room records",
+      "assets/atlas-arc.bin": "incorrect hash length",
+      "assets/other.bin": "unrelated binary",
+    }))
+      await writeFile(path.join(f.directory, name), contents);
+    const graph = {
+      "assets/progressive-visitor-page.js": {
+        type: "chunk",
+        facadeModuleId: "/repo/app/pages/progressive-visitor-page.tsx",
+        dynamicImports: [viewer],
+      },
+      [viewer]: {
+        type: "chunk",
+        facadeModuleId: "/repo/app/campus-map/campus-view.tsx",
+        viteMetadata: {
+          importedAssets: new Set([
+            atlas,
+            "assets/room.bin",
+            "assets/atlas-arc.bin",
+          ]),
+        },
+      },
+    };
+    for (const [basePath, scope] of [
+      ["/", "https://offline.test/"],
+      ["/openindoormaps/", base],
+      ["./", "https://offline.test/apps/relocated/"],
+    ]) {
+      const manifest = await writeVisitorOfflineShellManifest(
+        f.directory,
+        basePath,
+        graph,
+      );
+      const paths = manifest.assets.map((a) => a.path);
+      assert.ok(paths.includes(viewer));
+      assert.deepEqual(
+        paths.filter((p) => p.endsWith(".bin")),
+        [atlas],
+      );
+      assert.ok(!paths.includes("assets/authoring.js"));
+      const http = new Map<string, Uint8Array>();
+      const manifestPath = scope + "visitor-offline-shell.json";
+      http.set(
+        manifestPath,
+        new TextEncoder().encode(JSON.stringify(manifest)),
+      );
+      for (const a of manifest.assets)
+        http.set(
+          new URL(a.path, scope).href,
+          await readFile(path.join(f.directory, a.path)),
+        );
+      const w = await worker(http, false, scope);
+      assert.equal((await w.prepare()).at(-1)?.kind, "complete");
+      w.setOffline(true);
+      const campus = (await w.fetchEvent(scope + "projects/campus", "navigate"))
+        .response;
+      assert.equal(campus?.status, 200);
+      const packed = (await w.fetchEvent(scope + atlas)).response;
+      assert.equal(
+        packed?.headers.get("Content-Type"),
+        "application/octet-stream",
+      );
+      assert.equal(await packed?.text(), "compressed campus plan");
+      for (const excluded of [
+        "assets/other.bin",
+        "assets/atlas-arc.bin",
+        "other/atlas-q9A_b7-h.bin",
+        "data/unbc/manifest.json",
+        "data/unbc/assets/route.gz",
+        "data/unbc/assets/atlas-q9A_b7-h.bin",
+        "data/unbc-full/project.json",
+      ])
+        assert.equal(
+          (await w.fetchEvent(scope + excluded)).intercepted,
+          false,
+          excluded,
+        );
+      // A recomputed inventory hash cannot turn an unrelated binary into
+      // an allowed asset or transfer an absolute build to another base.
+      for (const invalid of [
+        { ...manifest, basePath: "/wrong/" },
+        {
+          ...manifest,
+          assets: manifest.assets.map((a) =>
+            a.path === atlas ? { ...a, path: "assets/room.bin" } : a,
+          ),
+        },
+      ]) {
+        const { revisionSha256: original, ...body } = invalid;
+        const revisionSha256 = hash(
+          new TextEncoder().encode(JSON.stringify(body)),
+        );
+        assert.notEqual(original, revisionSha256);
+        http.set(
+          manifestPath,
+          new TextEncoder().encode(JSON.stringify({ ...body, revisionSha256 })),
+        );
+        const invalidWorker = await worker(http, false, scope);
+        assert.equal((await invalidWorker.prepare()).at(-1)?.kind, "error");
+        assert.equal(invalidWorker.requests.length, 1);
+      }
+    }
+    const fallback = await writeVisitorOfflineShellManifest(f.directory, "./");
+    assert.ok(fallback.assets.some((a) => a.path === atlas));
+    for (const badBase of [
+      "../",
+      "//another.test/",
+      "./nested/",
+      "/x/../",
+      "/x/%2e/",
+    ])
+      await assert.rejects(
+        writeVisitorOfflineShellManifest(f.directory, badBase),
+        /same-origin/,
+      );
   } finally {
     await rm(f.directory, { recursive: true, force: true });
   }

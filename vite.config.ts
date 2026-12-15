@@ -53,6 +53,18 @@ export default defineConfig(({ mode }) => ({
       ? (process.env.PAGES_BASE_PATH ?? "/openindoormaps/")
       : "/",
   plugins: [
+    {
+      name: "unbc-local-typography",
+      transformIndexHtml(html) {
+        // The portable campus bundle works entirely on loopback.
+        return process.env.VITE_UNBC_CENTRAL_BUNDLE === "1"
+          ? html.replaceAll(
+              /<link\b[^>]*href="https:\/\/fonts\.(?:googleapis|gstatic)\.com[^"]*"[^>]*>/gu,
+              "",
+            )
+          : html;
+      },
+    },
     preparedDisplayBindingPlugin(),
     geojsonPlugin(),
     react(),

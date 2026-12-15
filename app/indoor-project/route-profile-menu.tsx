@@ -1,6 +1,12 @@
 import { useId } from "react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import { Accessibility, Check, ChevronDown, Footprints } from "lucide-react";
+import {
+  Accessibility,
+  Check,
+  ChevronDown,
+  Footprints,
+  Map as MapIcon,
+} from "lucide-react";
 
 const profiles = [
   {
@@ -21,10 +27,12 @@ export function ProjectRouteProfileMenu({
   mode,
   onChange,
   label = "Route profile",
+  onCampus,
 }: {
   mode: "public" | "accessible";
   onChange: (mode: "public" | "accessible") => void;
   label?: string;
+  onCampus?: () => void;
 }) {
   const id = useId();
   const profile = profiles.find((entry) => entry.value === mode)!;
@@ -74,6 +82,15 @@ export function ProjectRouteProfileMenu({
                 </Menu.RadioItem>
               ))}
             </Menu.RadioGroup>
+            {onCampus && (
+              <Menu.Item className="project-profile-option" onSelect={onCampus}>
+                <MapIcon size={19} aria-hidden="true" />
+                <span>
+                  <strong>Four-floor campus map</strong>
+                  <small>Compare these places on the campus model</small>
+                </span>
+              </Menu.Item>
+            )}
           </Menu.Content>
         </Menu.Portal>
       </Menu.Root>

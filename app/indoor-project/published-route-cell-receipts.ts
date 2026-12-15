@@ -3,6 +3,22 @@ import type { PublishedRouteCellReceipt } from "./published-route-cells";
 export const PUBLISHED_ROUTE_CELL_RECEIPTS: readonly PublishedRouteCellReceipt[] =
   Object.freeze([
     {
+      "id": "fresh-candidate-native-routing-5bea69347b1b795582630e54cab1d19c120e6c47921a33f6306ec00f37e27f20",
+      "datasetSha256": "5bea69347b1b795582630e54cab1d19c120e6c47921a33f6306ec00f37e27f20",
+      "engineSha256": "31378d2d34b979808765a54495b57b9173664d90a4c79d5d524f9f2a6d44d8c3",
+      "source": {
+        "modelFileName": "UNBC Model - 2026-06-30 - FINAL (Fixed Library) (1).rvt",
+        "modelSha256": "8c294549ee667ed7aba38f1f4f3a53514dae7544af97f0157ee8187dd8702178",
+        "roomsSha256": "fa8412e7c44aa16c083cb4dd5238a533c4dfeff62f818ae855bb0968c600a5a9"
+      },
+      "logicalSha256": "97881a42bdb1a8c9a121c4b2c00f4d7b66089bf513726464195de727aa5a7472",
+      "logicalBytes": 35219542,
+      "compressedSha256": "c1c398c931aa91eabf9cac91c1f43b2b54818be58438591b7aec958beddabee7",
+      "compressedBytes": 8228208,
+      "url": "/data/unbc-routing/c1c398c931aa91eabf9cac91c1f43b2b54818be58438591b7aec958beddabee7.json.gz",
+      "runtimeSha256": "3121b7dfc6ce392b51fe46a2dd0d6b5db94ed59a6b8caf620df2c23163765558"
+    },
+    {
       id: "fresh-candidate-native-routing-ecd8af21dd0d83740c5a3b5133298e52d88d71ce1c1db54c46e8642e853f66e3",
       datasetSha256:
         "ecd8af21dd0d83740c5a3b5133298e52d88d71ce1c1db54c46e8642e853f66e3",

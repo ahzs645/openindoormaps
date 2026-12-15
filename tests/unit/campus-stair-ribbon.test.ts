@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  campusStairRibbon,
+  stairStrokeStations,
+} from "../../app/indoor-project/campus-stair-ribbon";
+import network from "../../app/campus-map/network.json";
+import type { CentralData } from "../../app/campus-map/solve";
+import { routeRibbonPositions } from "../../app/indoor-project/route-ribbon";
+const db = network as unknown as CentralData;
+test("3D steps preserve all native centre stations, both ways, on all five walking links", () => {
+  let count = 0;
+  for (const edge of db.e.filter(
+    (e) => e.k === "stairs" || e.k === "local-steps",
+  )) {
+    const points = [db.v[edge.a], ...(edge.via ?? []), db.v[edge.b]].map(
+      ([x, y], i): [number, number, number] => [
+        x * 0.3048,
+        y * 0.3048,
+        edge.z![i] * 0.3048,
+      ],
+    );
+    const src = structuredClone(points);
+    const guide = stairStrokeStations(points);
+    assert.deepEqual(
+      stairStrokeStations(points.slice().reverse()),
+      guide.slice().reverse(),
+    );
+    assert.deepEqual(points, src);
+    let place = 0;
+    for (const p of points) {
+      place = guide.indexOf(p, place);
+      assert.ok(place >= 0);
+    }
+    assert.deepEqual(guide[0], points[0]);
+    assert.deepEqual(guide.at(-1), points.at(-1));
+    const mesh = campusStairRibbon(points);
+    assert.ok(
+      mesh.length > 0 && mesh.length % 9 === 0 && mesh.every(Number.isFinite),
+    );
+    const name = db.t[edge.change!].id;
+    if (name === "1644499") {
+      // The first step starts only 15 mm from the lower station.
+      const first = guide.find((v) => v[2] === points[1][2])!;
+      assert.ok(first[0] >= 113.414_645 * 0.3048);
+      assert.ok(Math.abs(guide.at(-1)![0] - points.at(-1)![0]) < 0.001);
+    }
+    if (name === "1620957") {
+      // Native leading edges across the widest stroke, local feet.
+      const leading = [
+        453.453_11, 454.379_09, 455.305_72, 456.233_46, 457.161_32, 458.053_11,
+      ];
+      for (const [j, y] of leading.entries()) {
+        const first = guide.find((v) => v[2] === points[j + 1][2])!;
+        assert.ok(-first[1] / 0.3048 <= y);
+      }
+      const last = points.at(-2)!;
+      const atTop = guide.find((v) => v[2] === points.at(-1)![2])!;
+      assert.ok(Math.abs(atTop[1] - last[1]) < 0.145);
+      assert.ok(Math.abs(atTop[1] - points.at(-1)![1]) > 0.5);
+    }
+    if (name === "1696006")
+      assert.equal(mesh.length - routeRibbonPositions(points).length, 24 * 18);
+    count++;
+  }
+  assert.equal(count, 5);
+});
+test("Straight stretches keep their original geometry on both sides of a stepped flight", () => {
+  assert.deepEqual(stairStrokeStations([]), []);
+  assert.deepEqual(stairStrokeStations([[1, 2, 0]]), [[1, 2, 0]]);
+  const flat: [[number, number, number], [number, number, number]] = [
+    [0, 0, 4],
+    [3, 5, 4],
+  ];
+  assert.deepEqual(stairStrokeStations(flat), flat);
+  assert.deepEqual(campusStairRibbon(flat), routeRibbonPositions(flat));
+});

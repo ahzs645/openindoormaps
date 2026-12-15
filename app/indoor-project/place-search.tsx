@@ -1,3 +1,4 @@
+import { campusLevelName } from "./campus-link";
 import { useEffect, useId, useRef, useState } from "react";
 import { MapPin, X } from "lucide-react";
 import type { IndoorDataset, IndoorRecord } from "./contract";
@@ -25,6 +26,7 @@ export function ProjectPlaceSearch({
   onActivate,
   mapActive = false,
   mode = "public",
+  central = false,
 }: {
   data: IndoorDataset;
   searchTags?: Record<string, string>;
@@ -35,6 +37,7 @@ export function ProjectPlaceSearch({
   onChange: (key: string) => void;
   reachable?: Set<string>;
   mode?: "public" | "accessible";
+  central?: boolean;
   onActivate?: () => void;
   mapActive?: boolean;
 }) {
@@ -50,7 +53,7 @@ export function ProjectPlaceSearch({
   const results = places
     .filter((room) => {
       const text =
-        `${room.name} ${projectPlaceName(room, data)} ${projectPlaceMetadata(data, room.key)?.department ?? ""} ${projectBuildingName(data, room.building)} ${projectFloorName(data, room.levelId)} ${searchTags?.[room.key] ?? ""}`.toLowerCase();
+        `${room.name} ${projectPlaceName(room, data)} ${projectPlaceMetadata(data, room.key)?.department ?? ""} ${projectBuildingName(data, room.building)} ${(central ? campusLevelName(room.levelId, room.key) : undefined) ?? projectFloorName(data, room.levelId)} ${searchTags?.[room.key] ?? ""}`.toLowerCase();
       return words.every((word) => text.includes(word));
     })
     .slice(0, 30);
@@ -59,6 +62,7 @@ export function ProjectPlaceSearch({
       list.current?.children[active]?.scrollIntoView({ block: "nearest" });
   }, [open, active, query]);
   const connectionNote = (room: IndoorRecord) => {
+    if (central) return room.arrivalNodeId ? "" : "Corridor approach only";
     if (!room.arrivalNodeId) return "Entrance unavailable";
     if (reachable && !reachable.has(room.key))
       return mode === "accessible"
@@ -153,7 +157,9 @@ export function ProjectPlaceSearch({
       {selected && !open && (
         <small>
           {projectBuildingName(data, selected.building)} ·{" "}
-          {projectFloorName(data, selected.levelId)}
+          {(central
+            ? campusLevelName(selected.levelId, selected.key)
+            : undefined) ?? projectFloorName(data, selected.levelId)}
         </small>
       )}
       {open && (
@@ -181,7 +187,9 @@ export function ProjectPlaceSearch({
               <strong>{projectPlaceName(room, data)}</strong>
               <small>
                 {projectBuildingName(data, room.building)} ·{" "}
-                {projectFloorName(data, room.levelId)}
+                {(central
+                  ? campusLevelName(room.levelId, room.key)
+                  : undefined) ?? projectFloorName(data, room.levelId)}
               </small>
               {connectionNote(room) && (
                 <small className="project-connection-note">

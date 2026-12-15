@@ -5,6 +5,51 @@ import type { PublishedProjectReceipt } from "./published-project";
 export const PUBLISHED_PROJECT_RECEIPTS: readonly PublishedProjectReceipt[] =
   Object.freeze<PublishedProjectReceipt[]>([
     {
+      id: "unbc-local-visitor-7a14cc29fed8810d863f9446a7a19d06308fe05b861ea92b047acf66e26e2991",
+      packageSha256:
+        "7a14cc29fed8810d863f9446a7a19d06308fe05b861ea92b047acf66e26e2991",
+      packageBytes: 55426987,
+      validatorSha256:
+        "31378d2d34b979808765a54495b57b9173664d90a4c79d5d524f9f2a6d44d8c3",
+      datasetSha256:
+        "05e981ddcff9612627d43ccc229189ee372c1bfa8451922c17f1bc8125c745bb",
+      source: {
+        modelFileName:
+          "UNBC Model - 2026-06-30 - FINAL (Fixed Library) (1).rvt",
+        modelSha256:
+          "8c294549ee667ed7aba38f1f4f3a53514dae7544af97f0157ee8187dd8702178",
+        roomsSha256:
+          "fa8412e7c44aa16c083cb4dd5238a533c4dfeff62f818ae855bb0968c600a5a9",
+      },
+      entries: {
+        "viewer/metadata.json": {
+          bytes: 1245190,
+          sha256:
+            "45f28651e976a44f59682d159f74949ec6a9ed0807ed12e3f0ec1afd2ab48eb0",
+        },
+        "gis/reference-points.json": {
+          bytes: 602,
+          sha256:
+            "c4a341aa16898c3154791428b8d593c897dfed5e6fdca8751a051eb7129320f5",
+        },
+        "viewer/indoor.json": {
+          bytes: 298002624,
+          sha256:
+            "05e981ddcff9612627d43ccc229189ee372c1bfa8451922c17f1bc8125c745bb",
+        },
+        "manifest.json": {
+          bytes: 753,
+          sha256:
+            "f2fae8e398a7106087a0a55e0f4c7a84dde4fce41eae2db4d6beac1dee7f1b40",
+        },
+      },
+      progressiveRevisionSha256:
+        "ef67ddb8cdd7cfb754d35a74a8ed660b160c496d142cc966b92bb3e8b580c745",
+      validationReportSha256:
+        "a1b6d4586b80f09e38ce55f4c6c6b363a3c9683e644400c23339b5e18f2dcdd4",
+      validationElapsedMs: 368619,
+    },
+    {
       id: "unbc-visitor-09d35032a47d4cde544207c5a83f28c061750dfdaf2b32e07f042362c164658a",
       packageSha256:
         "09d35032a47d4cde544207c5a83f28c061750dfdaf2b32e07f042362c164658a",

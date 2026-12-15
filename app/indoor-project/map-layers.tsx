@@ -1,3 +1,6 @@
+import { campusLandingLayer } from "./campus-landing-layer";
+import { floorHeightDatum } from "./relative-heights";
+import { campusHallways } from "./campus-hallways";
 import { lockBuildingOverviewLayers } from "./building-overview";
 import {
   preparedFloorNativeDisplay,
@@ -34,7 +37,13 @@ import {
   emptyPreparedFloorSources,
   removePreparedCustomLayers,
 } from "./prepared-layer-lifetime";
-import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type MutableRefObject,
+} from "react";
 import {
   LngLatBounds,
   type GeoJSONSource,
@@ -53,7 +62,10 @@ import { useMap, useMapRecreate } from "~/components/map/map";
 import type { IndoorDataset } from "./contract";
 import { geographicPoint, type ProjectRoute } from "./routing";
 import { hospitalFollowPadding } from "~/utils/hospital-follow-padding";
-import { EXPOSED_WALL_HEIGHT_METRES } from "./display-geometry";
+import {
+  EXPOSED_WALL_HEIGHT_METRES,
+  ROOM_BLOCK_HEIGHT_METRES,
+} from "./display-geometry";
 import type { PreparedFloor } from "./prepared-floor";
 import { usePreparedFloor } from "./use-prepared-floor";
 import type { SourceConnectorReview } from "./connector-review";
@@ -79,7 +91,6 @@ import {
   visitorLabelPaddingExpression,
 } from "./visitor-labels";
 import type { LabelSettings } from "./label-settings";
-import { ROOM_BLOCK_HEIGHT_METRES } from "./display-geometry";
 import {
   ROOM_DETAIL_ZOOM,
   ROOM_DETAIL_START,
@@ -132,6 +143,7 @@ export function PreparedProjectMapLayers({
   building,
   circulationOnly,
   network,
+  centralStairs,
   heldPaths = false,
   roomThree: requestedRoomThree,
   overviewLocked = false,
@@ -167,6 +179,8 @@ export function PreparedProjectMapLayers({
   building: string;
   circulationOnly: boolean;
   network: boolean;
+  /** Defined only for an opted-in, matching campus visitor. */
+  centralStairs?: readonly number[];
   heldPaths?: boolean;
   roomThree: boolean;
   overviewLocked?: boolean;
@@ -191,6 +205,13 @@ export function PreparedProjectMapLayers({
   selectionPadding?: number;
 }) {
   const { map, isLoaded } = useMap();
+  const centralLines = useMemo(
+    () =>
+      network && !review && centralStairs
+        ? campusHallways(data, levelIds, building, centralStairs)
+        : undefined,
+    [network, review, centralStairs, data, levelIds, building],
+  );
   const hasNativeMaterial =
     visitorContext?.nativeMaterialSections ?? !!data.nativeMaterialSections;
   const hasNativeEnvelopes =
@@ -198,6 +219,12 @@ export function PreparedProjectMapLayers({
   const windowMode = visitorContext?.windowMode ?? data.windowDisplay?.mode;
   const keepOverview = overviewLocked && !review && !nativeModel;
   const roomThree = requestedRoomThree && !keepOverview;
+  const elevatedGuides =
+    centralLines &&
+    (roomThree || nativeModel) &&
+    (hasNativeEnvelopes || relativeHeights)
+      ? centralLines
+      : undefined;
   const preciseSurfaces =
     roomThree && !review && !nativeModel && nativeFloorLevels.length === 0;
   useEffect(() => {
@@ -619,7 +646,9 @@ export function PreparedProjectMapLayers({
       review
         ? layers.lines
         : network
-          ? (prepared.hallwayPaths ?? HIDDEN_SOURCE)
+          ? (centralLines?.hallwayPaths ??
+            prepared.hallwayPaths ??
+            HIDDEN_SOURCE)
           : HIDDEN_SOURCE,
       layers.portals,
       layers.routeLines,
@@ -635,7 +664,9 @@ export function PreparedProjectMapLayers({
       overviewBacking,
       overviewFloor,
       network && !review
-        ? (prepared.pathConnections ?? HIDDEN_SOURCE)
+        ? (centralLines?.pathConnections ??
+          prepared.pathConnections ??
+          HIDDEN_SOURCE)
         : HIDDEN_SOURCE,
     ];
     for (const [i, id] of sources.entries()) {
@@ -1436,7 +1467,9 @@ export function PreparedProjectMapLayers({
       }
     if (
       !keepOverview &&
-      (data.rampDisplay?.ramps.length || (relativeHeights && route))
+      (data.rampDisplay?.ramps.length ||
+        elevatedGuides ||
+        (relativeHeights && route))
     )
       map.addLayer(
         nativeRampLayer(
@@ -1455,6 +1488,7 @@ export function PreparedProjectMapLayers({
                 datumFeet: visitorContext.floorDatumFeet,
               }
             : undefined,
+          elevatedGuides,
         ),
         "project-network-line",
       );
@@ -1750,18 +1784,50 @@ export function PreparedProjectMapLayers({
       });
     // Unclassified source-network lines remain available in review mode.
     map.setFilter(ids[3], ["!=", ["get", "role"], "approach"]);
-    map.setPaintProperty(ids[3], "line-color", [
-      "case",
-      ["==", ["get", "role"], "fallback"],
-      "#687a85",
-      "#338d83",
-    ]);
+    map.setPaintProperty(
+      "project-network-approach-line",
+      "line-color",
+      centralLines ? "#257e74" : "#b86b16",
+    );
+    map.setPaintProperty(
+      "project-network-approach-line",
+      "line-width",
+      centralLines ? 1.65 : 2,
+    );
+    map.setPaintProperty(
+      "project-network-approach-line",
+      "line-dasharray",
+      centralLines ? null : [0.5, 2],
+    );
+    map.setLayoutProperty(ids[3], "line-cap", centralLines ? "round" : "butt");
+    map.setLayoutProperty(
+      ids[3],
+      "line-join",
+      centralLines ? "round" : "miter",
+    );
+    map.setPaintProperty(ids[3], "line-width", centralLines ? 3 : 2);
+    map.setPaintProperty(
+      ids[3],
+      "line-color",
+      centralLines
+        ? ["case", ["has", "warning"], "#b07721", "#087ffc"]
+        : ["case", ["==", ["get", "role"], "fallback"], "#687a85", "#338d83"],
+    );
     map.setPaintProperty(ids[3], "line-opacity", 1);
-    map.setLayoutProperty(ids[3], "visibility", network ? "visible" : "none");
+    map.setPaintProperty(
+      ids[4],
+      "line-color",
+      centralStairs ? "#073BB9" : VISITOR_ROUTE,
+    );
+    map.setLayoutProperty(
+      ids[3],
+      "visibility",
+      network && !elevatedGuides ? "visible" : "none",
+    );
     map.setLayoutProperty(
       "project-network-approach-line",
       "visibility",
-      network && !review ? "visible" : "none",
+      network && !review && !elevatedGuides ? "visible" : "none",
     );
     if (network) {
       map.moveLayer(ids[3]);
@@ -1843,11 +1909,30 @@ export function PreparedProjectMapLayers({
           map.setLayoutProperty(
             id,
             "visibility",
-            !review && (role !== "held" || heldPaths) ? "visible" : "none",
+            !review &&
+              !(role === "transition" && centralLines) &&
+              (role !== "held" || heldPaths)
+              ? "visible"
+              : "none",
           );
           map.moveLayer(id);
         }
       }
+      if (centralLines)
+        map.addLayer(
+          campusLandingLayer(
+            "project-central-landings",
+            centralLines,
+            data,
+            elevatedGuides
+              ? (visitorContext?.floorDatumFeet ??
+                  floorHeightDatum(data, levelIds))
+              : undefined,
+            route,
+            levelIds,
+            building,
+          ),
+        );
       map.moveLayer("project-route-halo");
       map.moveLayer(ids[4]);
     } else
@@ -2309,6 +2394,8 @@ export function PreparedProjectMapLayers({
       // map. MapLibre's getLayer throws once its style has been disposed.
       // Every custom (three.js) layer this effect can add is removed, including
       // window glass/frames, so a loading or unmounted floor keeps no meshes.
+      if (map.getStyle() && map.getLayer("project-central-landings"))
+        map.removeLayer("project-central-landings");
       removePreparedCustomLayers(map);
     };
   }, [
@@ -2325,6 +2412,10 @@ export function PreparedProjectMapLayers({
     roomPerimeters,
     overviewBacking,
     overviewFloor,
+    centralLines,
+    centralStairs,
+    visitorContext,
+    elevatedGuides,
     prepared.hallwayPaths,
     prepared.pathConnections,
     overviewDrawing,
@@ -2517,56 +2608,71 @@ export function ProjectMapLayers(props: ProjectMapLayersProps) {
 export function ProjectRouteFocus({
   data,
   route,
+  autoFit = false,
+  fitted,
 }: {
   data: IndoorDataset;
   route: ProjectRoute | null;
+  autoFit?: boolean;
+  fitted?: MutableRefObject<boolean>;
 }) {
   const { map, isLoaded } = useMap();
+  const last = useRef<ProjectRoute | null>(null);
+  const show = useCallback(() => {
+    if (!route || !map || !isLoaded) return;
+    const bounds = new LngLatBounds();
+    for (const path of route.paths)
+      for (const point of path.pointsFeet)
+        bounds.extend(geographicPoint(data, point));
+    const container = map.getContainer();
+    const panel = container.parentElement?.querySelector(
+      '[data-testid="project-navigation"]',
+    );
+    let padding: number | PaddingOptions = 90;
+    if (panel) {
+      padding = hospitalFollowPadding(container);
+      if (
+        container.clientWidth < 768 &&
+        !container.querySelector('[aria-label="Current direction"]')
+      ) {
+        const mapRect = container.getBoundingClientRect();
+        const bottom = mapRect.bottom - panel.getBoundingClientRect().top + 24;
+        const scale = Math.min(
+          1,
+          Math.max(0, mapRect.height - 100) / (bottom + 135),
+        );
+        padding = {
+          top: 135 * scale,
+          bottom: bottom * scale,
+          left: 32,
+          right: 32,
+        };
+      }
+    }
+    if (!bounds.isEmpty())
+      map.fitBounds(bounds, {
+        padding,
+        maxZoom: 21,
+        pitch: map.getPitch(),
+        bearing: map.getBearing(),
+        duration: 600,
+      });
+  }, [data, route, map, isLoaded]);
+  useEffect(() => {
+    if (!route || !autoFit) {
+      last.current = null;
+      return;
+    }
+    if (!map || !isLoaded || last.current === route) return;
+    // A late prepared-floor overview must not displace a selected itinerary.
+    // Fit once per route. Ordinary panning and step preview retain the camera.
+    if (fitted) fitted.current = true;
+    last.current = route;
+    show();
+  }, [autoFit, map, route, show, isLoaded, fitted]);
   if (!route || !map || !isLoaded) return null;
   return (
-    <button
-      className="project-route-focus"
-      onClick={() => {
-        const bounds = new LngLatBounds();
-        for (const path of route.paths)
-          for (const point of path.pointsFeet)
-            bounds.extend(geographicPoint(data, point));
-        const container = map.getContainer();
-        const panel = container.parentElement?.querySelector(
-          '[data-testid="project-navigation"]',
-        );
-        let padding: number | PaddingOptions = 90;
-        if (panel) {
-          padding = hospitalFollowPadding(container);
-          if (
-            container.clientWidth < 768 &&
-            !container.querySelector('[aria-label="Current direction"]')
-          ) {
-            const mapRect = container.getBoundingClientRect();
-            const bottom =
-              mapRect.bottom - panel.getBoundingClientRect().top + 24;
-            const scale = Math.min(
-              1,
-              Math.max(0, mapRect.height - 100) / (bottom + 80),
-            );
-            padding = {
-              top: 80 * scale,
-              bottom: bottom * scale,
-              left: 32,
-              right: 32,
-            };
-          }
-        }
-        if (!bounds.isEmpty())
-          map.fitBounds(bounds, {
-            padding,
-            maxZoom: 21,
-            pitch: map.getPitch(),
-            bearing: map.getBearing(),
-            duration: 600,
-          });
-      }}
-    >
+    <button className="project-route-focus" onClick={show}>
       Fit route
     </button>
   );

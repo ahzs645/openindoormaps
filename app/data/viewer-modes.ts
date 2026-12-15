@@ -22,6 +22,16 @@ const viewerModes: ViewerMode[] = [
     status: "working",
   },
   {
+    id: "unbc-central",
+    name: "UNBC · Central hallways",
+    kind: "native",
+    nativePath: "/projects/campus",
+    description:
+      "Four campus floors, door approaches, ramps and stair connections",
+    source: "UNBC campus model",
+    status: "working",
+  },
+  {
     id: "pointr",
     name: "Pointr Express",
     kind: "embedded",

@@ -1,0 +1,21 @@
+import type { CentralData } from "./solve";
+import type { CampusProfile } from "../indoor-project/campus-link";
+
+/** Typed surface used by the ordinary-walking adapter. The engine itself
+ * is copied verbatim from the desktop atlas at build time. */
+export function createPlanner(data: CentralData): {
+  journey(
+    from: number,
+    to: number,
+    options: { mode: CampusProfile; closed: string[] },
+  ): {
+    vs: number[];
+    js: number[];
+    m: number;
+    flags: string[];
+    doors: number[];
+    local: boolean;
+    access: string[];
+    options: number[];
+  } | null;
+};
