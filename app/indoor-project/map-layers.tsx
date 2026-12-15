@@ -264,6 +264,17 @@ export function PreparedProjectMapLayers({
     }),
     [overviewGeometry],
   );
+  // A fitted short route may sit just below zoom 21. Keep the surrounding
+  // numbers legible on that plan. Respect custom, sparse and detailed
+  // presets, full-name thresholds and the independent source display.
+  const guided2d = !!route && "campusChanges" in route && !roomThree && !review;
+  const planNames = useMemo(
+    () =>
+      guided2d && labelSettings.preset === "balanced"
+        ? { ...labelSettings, roomZoom: Math.min(labelSettings.roomZoom, 20) }
+        : labelSettings,
+    [guided2d, labelSettings],
+  );
   const visitorLabels = useMemo(
     () => ({
       ...display.labels,
@@ -272,7 +283,7 @@ export function PreparedProjectMapLayers({
           ...f,
           properties: {
             ...f.properties,
-            maxZoom: keepOverview ? 24 : labelSettings.roomZoom - 1,
+            maxZoom: keepOverview ? 24 : planNames.roomZoom - 1,
           },
         })),
         ...(keepOverview
@@ -282,7 +293,7 @@ export function PreparedProjectMapLayers({
                 nativeExploreLabels(data, display.labels, nativeFloorLevels),
               display.records,
               selected,
-              labelSettings,
+              planNames,
             ).features),
       ],
     }),
@@ -290,7 +301,7 @@ export function PreparedProjectMapLayers({
       display,
       overviewLabels,
       selected,
-      labelSettings,
+      planNames,
       data,
       nativeFloorLevels,
       keepOverview,
@@ -936,9 +947,9 @@ export function PreparedProjectMapLayers({
             ["linear"],
             ["zoom"],
             18,
-            ["case", ["get", "landmark"], 14, 10],
+            ["case", ["==", ["get", "landmark"], true], 14, 10],
             21,
-            ["case", ["get", "landmark"], 17, 12],
+            ["case", ["==", ["get", "landmark"], true], 17, 12],
           ],
           "symbol-sort-key": ["get", "priority"],
           "text-max-width": 10,

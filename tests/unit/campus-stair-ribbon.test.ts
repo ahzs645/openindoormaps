@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   campusStairRibbon,
   stairStrokeStations,
+  stairEnvelope,
 } from "../../app/indoor-project/campus-stair-ribbon";
 import network from "../../app/campus-map/network.json";
 import type { CentralData } from "../../app/campus-map/solve";
@@ -34,6 +35,17 @@ test("3D steps preserve all native centre stations, both ways, on all five walki
     }
     assert.deepEqual(guide[0], points[0]);
     assert.deepEqual(guide.at(-1), points.at(-1));
+    const cap = stairEnvelope(points);
+    assert.deepEqual(cap, stairEnvelope(points.slice().reverse()).reverse());
+    assert.equal(cap.length, guide.length);
+    assert.deepEqual(cap[0], points[0]);
+    assert.deepEqual(cap.at(-1), points.at(-1));
+    for (const [index, p] of cap.entries()) {
+      assert.equal(p[0], guide[index][0]);
+      assert.equal(p[1], guide[index][1]);
+      assert.ok(p[2] >= guide[index][2] && p[2] - guide[index][2] < 0.201);
+    }
+    assert.deepEqual(src, points);
     const mesh = campusStairRibbon(points);
     assert.ok(
       mesh.length > 0 && mesh.length % 9 === 0 && mesh.every(Number.isFinite),

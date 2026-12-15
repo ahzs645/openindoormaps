@@ -6,6 +6,7 @@ type Point3 = readonly [number, number, number];
 export function routeRibbonPositions(
   points: readonly Point3[],
   halfWidth = 0.09,
+  omitStraightJoins = false,
 ): number[] {
   const positions: number[] = [];
   const joints = new Map<string, Point3>();
@@ -35,6 +36,28 @@ export function routeRibbonPositions(
   }
   // Opaque overlapping faces have the same colour. The round union covers both
   // inner/outer corners and joins separately prepared route paths seamlessly.
+  // A horizontal cap midway up a sloping straight run protrudes through
+  // its ribbon at a pitch. Two contiguous collinear strips already share
+  // their full end edge. Keep every corner, end and same-XY rise capped.
+  if (omitStraightJoins)
+    for (let i = 1; i + 1 < points.length; i++) {
+      const a = points[i - 1],
+        b = points[i],
+        c = points[i + 1];
+      const ax = b[0] - a[0],
+        ay = b[1] - a[1],
+        bx = c[0] - b[0],
+        by = c[1] - b[1];
+      const len = Math.hypot(ax, ay),
+        next = Math.hypot(bx, by);
+      if (
+        len >= 0.001 &&
+        next >= 0.001 &&
+        ax * bx + ay * by > 0 &&
+        Math.abs(ax * by - ay * bx) < len * next * 1e-5
+      )
+        joints.delete(b.join(","));
+    }
   const divisions = 32;
   for (const point of joints.values()) {
     for (let i = 0; i < divisions; i++) {

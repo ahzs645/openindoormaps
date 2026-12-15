@@ -65,14 +65,55 @@ export function stairStrokeStations(stations: readonly XYZ[]): XYZ[] {
   return path === stations ? points : points.reverse();
 }
 
+/** Across a flight measured at consecutive tread centres, join the upper
+ * edges with a continuous stroke. Round-capped horizontal steps seen
+ * nearly edge-on can otherwise shrink to subpixel lines. Preserve every
+ * XY station, keep the stroke on or above the tread and leave intermediate
+ * landings, repeated XY rises and actual route coordinates untouched. */
+export function stairEnvelope(stations: readonly XYZ[]): XYZ[] {
+  const guides = stairStrokeStations(stations);
+  if (stations.length < 3) return guides;
+  const uphill = stations[0][2] < stations.at(-1)![2];
+  const path = uphill ? guides : [...guides].reverse();
+  if (
+    stations.some(
+      (pt, i) =>
+        i > 0 &&
+        (span(stations[i - 1], pt) < 0.001 || pt[2] === stations[i - 1][2]),
+    )
+  )
+    return guides;
+  const out = path.map((pt, i): XYZ => {
+    const before = path[i - 1],
+      after = path[i + 1];
+    if (
+      !before ||
+      !after ||
+      pt[2] !== before[2] ||
+      pt[2] >= after[2] ||
+      pt[2] === path[0][2]
+    )
+      return pt;
+    const a = span(before, pt),
+      b = span(pt, after);
+    if (a + b < 0.001 || a + b > 0.6) return pt;
+    return [pt[0], pt[1], pt[2] + ((after[2] - pt[2]) * a) / (a + b)];
+  });
+  return uphill ? out : out.reverse();
+}
+
 /** Exact same-XY rises (sectioned flights) also need a vertical face.
  * The ordinary plan ribbon deliberately skips a zero-length XY segment. */
 export function campusStairRibbon(
   stations: readonly XYZ[],
   radius = 0.09,
 ): number[] {
-  const points = stairStrokeStations(stations);
-  const out = routeRibbonPositions(points, radius);
+  const points = stairEnvelope(stations);
+  const out = routeRibbonPositions(
+    points,
+    radius,
+    stations.every((p, i) => i === 0 || p[2] !== stations[i - 1][2]),
+  );
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1],
       b = points[i];

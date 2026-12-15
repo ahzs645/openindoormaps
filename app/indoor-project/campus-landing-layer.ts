@@ -68,6 +68,8 @@ function place(
     // short flight between consecutive landing markers.
     [near, 12],
     [near, -12 - h],
+    [far, 12],
+    [far, -12 - h],
     [centered, -12 - h],
     [centered, 12],
     ...[-h / 2 - 6, -h / 2 + 6, -h - 2, 2, -h / 2 - 8, -h / 2 + 8].flatMap(
@@ -125,6 +127,7 @@ export function campusLandingLayer(
     active?.setAttribute("aria-expanded", "true");
     map.triggerRepaint();
   }
+  let tools: ResizeObserver | undefined;
   const dismiss = () => {
     if (active) select();
   };
@@ -140,6 +143,15 @@ export function campusLandingLayer(
       panel.setAttribute("aria-label", "Hallway landings");
       map.getCanvasContainer().append(panel);
       map.on("click", dismiss);
+      // Recalculate label positions once the directions card has settled
+      // or a loading notice is removed, even without a new camera gesture.
+      if (typeof ResizeObserver !== "undefined") {
+        tools = new ResizeObserver(() => {
+          if (panel.isConnected) map.triggerRepaint();
+        });
+        for (const el of panel.ownerDocument.querySelectorAll(captionObstacles))
+          tools.observe(el);
+      }
       const levels = new Map(
         data.nativeLevels.map((l) => [l.id, l.elevationFeet]),
       );
@@ -371,8 +383,12 @@ export function campusLandingLayer(
                 : "";
         pin.text.style.visibility = "hidden";
         if (!copy) continue;
-        if (pin.text.textContent !== copy) {
-          pin.text.textContent = copy;
+        if (
+          pin.text.textContent !== copy ||
+          open ||
+          pin.button.dataset.boarding
+        ) {
+          if (pin.text.textContent !== copy) pin.text.textContent = copy;
           pin.width = pin.text.offsetWidth;
           pin.height = pin.text.offsetHeight;
         }
@@ -407,6 +423,8 @@ export function campusLandingLayer(
       }
     },
     onRemove() {
+      tools?.disconnect();
+      tools = undefined;
       map.off("click", dismiss);
       panel?.remove();
       active = undefined;
