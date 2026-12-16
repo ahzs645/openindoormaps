@@ -1,7 +1,7 @@
 import { watchCampusRouteLabels } from "./campus-route-labels";
 import { campusLandingLayer } from "./campus-landing-layer";
 import { floorHeightDatum } from "./relative-heights";
-import { campusHallways } from "./campus-hallways";
+import { campusHallways, campusSharedName } from "./campus-hallways";
 import { lockBuildingOverviewLayers } from "./building-overview";
 import {
   preparedFloorNativeDisplay,
@@ -123,6 +123,7 @@ const EMPTY_OVERVIEW: FeatureCollection<MultiPolygon> = {
   features: [],
 };
 export type PreparedVisitorRenderContext = {
+  central?: boolean;
   nativeIndoorEnvelopes: boolean;
   nativeMaterialSections: boolean;
   windowMode: string | null;
@@ -549,13 +550,33 @@ export function PreparedProjectMapLayers({
       ),
     [route, levelIds, relativeHeights, roomThree, nativeModel, data],
   );
+  // Prepared floor sources remain unchanged. Only replace existing text
+  // on central 2D and roof labels, never add a label or invent a location.
+  const centralNames = !!centralStairs || !!visitorContext?.central;
+  const mapLabels = useMemo(() => {
+    if (!centralNames) return visitorLabels;
+    return {
+      ...visitorLabels,
+      features: visitorLabels.features.map((feature) => {
+        const p = feature.properties;
+        if (!p || !("key" in p) || !("compactName" in p)) return feature;
+        const name = campusSharedName(p.key, p.compactName);
+        return name
+          ? {
+              ...feature,
+              properties: { ...p, name: p.compactName + "\n" + name },
+            }
+          : feature;
+      }),
+    };
+  }, [centralNames, visitorLabels]);
   const layers = useMemo(
     () => ({
       ...staticLayers,
       routeLines,
-      labels: review ? display.labels : visitorLabels,
+      labels: review ? display.labels : mapLabels,
     }),
-    [staticLayers, routeLines, review, display.labels, visitorLabels],
+    [staticLayers, routeLines, review, display.labels, mapLabels],
   );
   const stairCutAreas = useMemo(
     () =>

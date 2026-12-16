@@ -98,18 +98,78 @@ function hallRecords(data: StopSource): IndoorRecord[] {
   return records;
 }
 
+// These five room numbers mark points in shared halls. Their historical
+// department names stay on the source records and in Prepared project.
+const sharedAreas = new Map([
+  ["rm-1487816-ef5f79f5075f", "08-145"],
+  ["rm-1487816-f75f11f50bb7", "08-146"],
+  ["rm-1487816-f76297f50bba", "08-149"],
+  ["rm-400176-959343fd209c", "08-337"],
+  ["rm-402367-69c1390cfefe", "08-436"],
+]);
+
+export function campusSharedName(key: string, number: string) {
+  return preview.graphSha256 === manifest.graph &&
+    sharedAreas.has(key) &&
+    sharedAreas.get(key) === number
+    ? "Shared hallway"
+    : undefined;
+}
+
+// Derive names on the central view only. Keep keys, levels, walkability,
+// geometry, arrival data and access unchanged, including 08-337.
+function centralRecords<T extends ProgressiveShell["records"][number]>(
+  records: T[],
+): T[] {
+  let next = records;
+  records.forEach((record, i) => {
+    const name = campusSharedName(record.key, record.number);
+    if (!name || record.name === name) return;
+    if (next === records) next = records.slice();
+    next[i] = { ...record, name };
+  });
+  return next;
+}
+
 export function campusNavigationData(data: IndoorDataset): IndoorDataset {
+  if (!supportsCampusHallways(data)) return data;
   const added = hallRecords(data);
-  return added.length > 0
-    ? { ...data, records: [...data.records, ...added] }
-    : data;
+  const records = centralRecords(data.records);
+  let visitor = data.visitor;
+  // The normal native chooser gives a curated displayName precedence.
+  for (const [key, number] of sharedAreas) {
+    const place = visitor?.places[key];
+    if (
+      !visitor ||
+      !place?.displayName ||
+      place.displayName === "Shared hallway" ||
+      !records.some((r) => r.key === key && r.number === number)
+    )
+      continue;
+    if (visitor === data.visitor)
+      visitor = { ...visitor, places: { ...visitor.places } };
+    visitor.places[key] = { ...place, displayName: "Shared hallway" };
+  }
+  if (
+    added.length === 0 &&
+    records === data.records &&
+    visitor === data.visitor
+  )
+    return data;
+  return {
+    ...data,
+    records: added.length > 0 ? [...records, ...added] : records,
+    ...(visitor && { visitor }),
+  };
 }
 
 export function campusVisitorRecords(
   shell: Pick<ProgressiveShell, "source" | "nativeLevels" | "records">,
 ): ProgressiveShell["records"] {
+  if (!supportsCampusHallways(shell)) return shell.records;
   const added = hallRecords(shell);
-  return added.length > 0 ? [...shell.records, ...added] : shell.records;
+  const records = centralRecords(shell.records);
+  return added.length > 0 ? [...records, ...added] : records;
 }
 
 /** Camera target for a central stop with one matching arrival.

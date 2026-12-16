@@ -145,7 +145,7 @@ function waitForWorkerSlot(ready: () => boolean, signal: AbortSignal) {
   });
 }
 type VisitorFocus =
-  | [number, number]
+  | { point: [number, number]; kind: "place" | "instruction" }
   | { scope: string; routeBounds: LngLatBounds };
 
 function Camera({
@@ -195,16 +195,18 @@ function Camera({
   }, [map, isLoaded, three]);
   useEffect(() => {
     if (!mapReady(map, isLoaded) || !focus) return;
-    if (Array.isArray(focus)) {
-      // Centre a place within the clear map on phones. The right-hand
-      // controls occupy about 52 px plus half a touch target. Do not
-      // move individual markers or change the bounds used for a route.
+    if ("point" in focus) {
+      // Keep a searched place clear of the controls on a phone. A boarding
+      // instruction needs the actual zoom centre so zooming into a short
+      // flight in either direction keeps the opposite landing in view.
       const width = map.getCanvas().clientWidth;
+      const dx =
+        focus.kind === "place" && width < 600 ? -Math.min(36, width * 0.12) : 0;
       map.easeTo({
-        center: focus,
+        center: focus.point,
         zoom: 20,
         duration: 300,
-        offset: [width < 600 ? -Math.min(36, width * 0.12) : 0, 0],
+        offset: [dx, 0],
       });
     } else if (focus.scope === scopeKey) {
       const canvas = map.getCanvas();
@@ -222,6 +224,7 @@ function Camera({
   return null;
 }
 function DetailedLayers({
+  central,
   shell,
   current,
   relative,
@@ -229,6 +232,7 @@ function DetailedLayers({
   selected,
   onPick,
 }: {
+  central: boolean;
   shell: ProgressiveShell;
   current: VisitorScopeView;
   relative: boolean;
@@ -275,11 +279,12 @@ function DetailedLayers({
     () => ({
       ...shell.display,
       ...current.context!,
+      central,
       visitorLabels: three
         ? display.preparedFloor.presentation.display.labels
         : current.context!.visitorLabels,
     }),
-    [shell.display, current.context, display, three],
+    [shell.display, current.context, display, three, central],
   );
   useMemo(
     () =>
@@ -327,6 +332,7 @@ function DetailedLayers({
       />
       {!three && nativeDisplay && (
         <NativeExploreLayer
+          central={central}
           visitorOnly
           data={data}
           levelIds={current.scope.levelIds}
@@ -952,7 +958,7 @@ export default function ProgressiveVisitorPage() {
     offlineDownloadLabel = "Resume map download";
     offlineStatusText = `Download paused. ${offline.completedAssets} / ${offline.totalAssets} map files saved. Resume to finish offline setup.`;
   }
-  const mapChoicePlaces = (client?.shell.records ?? []).filter((record) =>
+  const mapChoicePlaces = (records ?? []).filter((record) =>
     mapChoices.includes(record.key),
   );
   const pickPlanPlaces = useCallback(
@@ -1120,7 +1126,11 @@ export default function ProgressiveVisitorPage() {
     setMapNotice("");
     if (preview.scope.id !== scopeId) setScopeId(preview.scope.id);
     showScope(preview.scope.id);
-    setFocus(preview.position);
+    setFocus(
+      preview.position
+        ? { point: preview.position, kind: "instruction" }
+        : undefined,
+    );
   };
   const previewStep = (index: number) => {
     const step = steps[index];
@@ -1164,7 +1174,9 @@ export default function ProgressiveVisitorPage() {
     setSelected(key);
     setMapChoices([]);
     const point = target?.position;
-    setFocus(point ? [point[0], point[1]] : undefined);
+    setFocus(
+      point ? { point: [point[0], point[1]], kind: "place" } : undefined,
+    );
     setSearch("");
   };
   const calculate = async () => {
@@ -2154,6 +2166,7 @@ export default function ProgressiveVisitorPage() {
                   )}
                   {showLegacyDetail && (
                     <DetailedLayers
+                      central={useCentral}
                       shell={shell!}
                       current={current}
                       three={mode !== "2d"}

@@ -26,7 +26,10 @@ const captionObstacles = [
   ".campus-tools",
   ".project-view-switch",
   ".project-route-focus",
-  '[aria-label="Current direction"]',
+  // Only floating instructions cover the map. The side panel scrolls
+  // beside or below it, and clips its own contents. A scrolled-out card's
+  // bounding rect can otherwise hide both boarding labels on a phone.
+  '[aria-label="Current direction"]:not(.visitor-panel *)',
   '[data-testid="mobile-route-floor"]',
   ".project-published-loading",
   ".visitor-camera-tools",

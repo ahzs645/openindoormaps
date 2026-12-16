@@ -3478,6 +3478,7 @@ export default function IndoorProjectPage() {
                 />
                 {nativeExplore && (
                   <NativeExploreLayer
+                    central={!!centralProfile}
                     visitorOnly={isViewerProject(project)}
                     overviewLocked={keepBuildingOverview}
                     usePreparedDisplay={!!data.nativeIndoorEnvelopes}

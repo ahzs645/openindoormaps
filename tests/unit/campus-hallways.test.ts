@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   campusHallways,
+  campusNavigationData,
+  campusSharedName,
+  campusVisitorRecords,
   campusStopPoint,
   campusArrivalChoices,
   campusFocusTargets,
@@ -10,6 +13,11 @@ import {
 } from "../../app/indoor-project/campus-hallways";
 import { CAMPUS_SOURCE } from "../../app/indoor-project/campus-link";
 import type { IndoorDataset } from "../../app/indoor-project/contract";
+import { projectPlaceDisplayName } from "../../app/indoor-project/visitor-metadata";
+import {
+  progressivePlaceLabel,
+  progressivePlaceSearchMatches,
+} from "../../app/pages/progressive-instruction-preview";
 import { geographicPoint } from "../../app/indoor-project/routing";
 
 // Source alignment and exact level IDs from the reviewed project.
@@ -562,6 +570,7 @@ function readCentralGraph() {
     places: {
       n: string;
       status: string;
+      role?: string;
       key: string;
       d: number[];
       doors?: [number, number][];
@@ -570,3 +579,89 @@ function readCentralGraph() {
     levels: Record<string, [number, number]>;
   };
 }
+
+test("five shared hall labels change only in Central hallways on both hosts", () => {
+  const { places } = readCentralGraph();
+  const names = new Map([
+    ["08-145", "Storage"],
+    ["08-146", "Print"],
+    ["08-149", "Office"],
+    ["08-337", "Print"],
+    ["08-436", "Print"],
+  ]);
+  const areas = places.filter((p) => p.role === "Shared area stop");
+  assert.deepEqual(areas.map((p) => p.n).sort(), [...names.keys()]);
+  assert.equal(areas.find((p) => p.n === "08-337")?.status, "Permission");
+  for (const p of places) {
+    assert.equal(
+      campusSharedName(p.key, p.n),
+      areas.includes(p) ? "Shared hallway" : undefined,
+    );
+  }
+  const records = areas.map(({ key, n }) => ({
+    key,
+    number: n,
+    name: names.get(n)!,
+    levelId: Number(key.split("-")[1]),
+    building: "08",
+    elevationFeet: 0,
+    elevationEvidence: "Source",
+    surfaceId: key,
+    circulation: false,
+    stair: false,
+    access: "unknown" as const,
+    walkable: true,
+    confidence: 1,
+    ringsFeet: [],
+    properties: {},
+  }));
+  const office = records.find((r) => r.number === "08-149")!;
+  const other = { ...office, key: "another-project-key" };
+  const stored: IndoorDataset = {
+    ...data,
+    records: [...records, other],
+    nativeLevels: [],
+    floors: [],
+    visitor: {
+      version: 1,
+      buildings: {},
+      places: { [office.key]: { displayName: "Office", description: "Kept" } },
+    },
+  };
+  const before = JSON.stringify(stored);
+  const projected = campusNavigationData(stored);
+  const visitor = campusVisitorRecords(stored);
+  assert.deepEqual(projected.records, visitor);
+  assert.equal(campusNavigationData(projected), projected);
+  assert.equal(projected.records.at(-1), other);
+  assert.equal(campusSharedName(office.key, "08-162"), undefined);
+  assert.equal(projected.visitor?.places[office.key].description, "Kept");
+  for (const [i, record] of records.entries()) {
+    const shown = projected.records[i];
+    assert.deepEqual(shown, { ...record, name: "Shared hallway" });
+    assert.equal(projectPlaceDisplayName(projected, shown), "Shared hallway");
+    assert.equal(projectPlaceDisplayName(stored, record), record.name);
+    assert.ok(
+      progressivePlaceLabel(visitor[i], stored, true).startsWith(
+        record.number + " Shared hallway",
+      ),
+    );
+  }
+  assert.equal(
+    progressivePlaceSearchMatches(visitor, stored, "Shared hallway", true)
+      .length,
+    5,
+  );
+  assert.equal(
+    progressivePlaceSearchMatches(stored.records, stored, "Shared hallway")
+      .length,
+    0,
+  );
+  const foreign = {
+    ...stored,
+    source: { ...stored.source, roomsSha256: "another-revision" },
+  };
+  assert.equal(campusNavigationData(foreign), foreign);
+  assert.equal(campusVisitorRecords(foreign), foreign.records);
+  assert.equal(JSON.stringify(stored), before);
+});
