@@ -56,12 +56,24 @@ export type CampusSelection = {
   levelIds?: readonly number[] | null;
 };
 
+// The atlas labels a safe hall point near the Rotunda opening. In a
+// source project that reference has the same key as a non-walkable area.
+// Give it a separate central-only key. The area itself remains blocked.
+export const rotundaWalkway = {
+  key: "approach:04-445:hall",
+  atlasKey: "rm-402367-0f7849c1a3fd",
+  station: 4852,
+} as const;
+export function atlasTarget(key: string) {
+  return key === rotundaWalkway.key ? rotundaWalkway.atlasKey : key;
+}
 const keyPattern =
   /^(?:rm-\d{3,7}-[0-9a-f]{12}|approach:04-(?:127|420):hall|landing:07-239:(?:2375155|2374473):upper|landing:ramp:\d{7}:(?:lower|upper)|landing:local:\d{2}:\d{3,7}:\d{2}:\d{3,7}:\d{7}:\d+)$/;
 // An access-review point can be inspected in the atlas, never submitted
 // as a visitor start or destination.
 function validPlaceKey(field: string, value: string) {
   return (
+    value === rotundaWalkway.key ||
     keyPattern.test(value) ||
     (field === "place" && /^approach:04-(?:109|118|121):hall$/.test(value))
   );
@@ -93,6 +105,10 @@ export function campusViewerHash(search: string): string | null {
     (!params.has("profile") && (endpoints || params.has("place")))
   )
     return null;
+  for (const field of ["from", "to", "place"]) {
+    const value = params.get(field);
+    if (value === rotundaWalkway.key) params.set(field, atlasTarget(value));
+  }
   return "#handoff?" + params.toString();
 }
 

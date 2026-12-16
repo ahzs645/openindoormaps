@@ -16,6 +16,8 @@ export function CampusGuides({
   levels,
   building,
   excluded,
+  measured = false,
+  avoidLifts = false,
   physical,
   datum,
   route,
@@ -24,14 +26,17 @@ export function CampusGuides({
   levels: number[];
   building: string;
   excluded: readonly number[];
+  measured?: boolean;
+  avoidLifts?: boolean;
   physical: boolean;
   datum?: number;
   route?: ProjectRoute | null;
 }) {
   const { map, isLoaded } = useMap();
   const guides = useMemo(
-    () => campusHallways(data, levels, building, excluded),
-    [data, levels, building, excluded],
+    () =>
+      campusHallways(data, levels, building, excluded, measured, avoidLifts),
+    [data, levels, building, excluded, measured, avoidLifts],
   );
   useEffect(() => {
     if (!mapReady(map, isLoaded) || !guides) return;

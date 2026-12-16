@@ -25,25 +25,27 @@ export function relatedStop<T extends ReferenceRecord>(
           centralEndpoint(r),
       );
   const text =
-    ref.reason === "volume"
-      ? "This label marks the space above the seats. The theatre entrance is on Floor 2."
-      : ref.reason === "permission"
-        ? "The separate hall approach requires permission and provides no access to " +
-          ref.number +
-          "."
-        : ref.reason === "staff"
-          ? "The nearby staff corridor requires authorization. It provides no public route to " +
+    ref.reason === "walkway"
+      ? "This number labels the Rotunda. For directions, choose the Floor 4 walkway beside the opening."
+      : ref.reason === "volume"
+        ? "This label marks the space above the seats. The theatre entrance is on Floor 2."
+        : ref.reason === "permission"
+          ? "The separate hall approach requires permission and provides no access to " +
             ref.number +
             "."
-          : ref.reason === "hall"
-            ? "The route ends in the nearby corridor. No entry to " +
+          : ref.reason === "staff"
+            ? "The nearby staff corridor requires authorization. It provides no public route to " +
               ref.number +
-              " is mapped."
-            : "The nearby entrance is a separate place. Its route stops outside " +
-              ref.label +
-              " and does not reach " +
-              ref.number +
-              ".";
+              "."
+            : ref.reason === "hall"
+              ? "The route ends in the nearby corridor. No entry to " +
+                ref.number +
+                " is mapped."
+              : "The nearby entrance is a separate place. Its route stops outside " +
+                ref.label +
+                " and does not reach " +
+                ref.number +
+                ".";
   const label =
     ref.reason === "volume"
       ? "View theatre entrance on Floor 2"

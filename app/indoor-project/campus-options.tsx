@@ -8,6 +8,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  campusClosedNames,
+  campusDoorTests,
   loadCampusFilters,
   saveCampusFilters,
   type CampusFilters,
@@ -112,10 +114,7 @@ export function CampusNetworkPicker({
   filters: CampusFilters;
   onFilters: (next: CampusFilters) => void;
 }) {
-  const closed = [
-    ...(filters.close1500 ? ["10-1500"] : []),
-    ...(filters.close1600 ? ["10-1600"] : []),
-  ];
+  const closed = campusClosedNames(filters);
   const avoidSills = profile === "strict" || filters.avoidSills;
   return (
     <div className="campus-picker" data-testid="campus-options">
@@ -163,15 +162,44 @@ export function CampusNetworkPicker({
             />
             Avoid raised door sills
           </label>
+          <label className="campus-filter">
+            <input
+              type="checkbox"
+              checked={filters.avoidLifts === true}
+              onChange={(event) =>
+                onFilters({ ...filters, avoidLifts: event.target.checked })
+              }
+            />
+            Avoid lifts
+          </label>
+          <label className="campus-filter">
+            <input
+              type="checkbox"
+              disabled={profile !== "walk"}
+              checked={profile === "walk" && filters.measured === true}
+              aria-describedby="campus-measured-description"
+              onChange={(event) =>
+                onFilters({ ...filters, measured: event.target.checked })
+              }
+            />
+            Measured stairs
+          </label>
+          <p id="campus-measured-description">
+            {profile === "walk"
+              ? "Adds 11 modeled flights. Check access, doors and landings on site."
+              : "Extra stair flights are available for Walking only."}
+          </p>
           <details className="campus-profile-guide campus-closures">
             <summary>
               {closed.length > 0
-                ? "Testing closure of " + closed.join(" and ")
-                : "Test Building 10 closures"}
+                ? closed.length > 2
+                  ? "Testing " + closed.length + " closures"
+                  : "Testing closure of " + closed.join(" and ")
+                : "Test door closures"}
             </summary>
             <p>
-              Each test closes both vestibule doors for directions in this tab.
-              These are simulated closures.
+              Simulate closures for directions in this tab. Each Building 10
+              vestibule test closes both of its doors.
             </p>
             <label className="campus-filter">
               <input
@@ -193,12 +221,25 @@ export function CampusNetworkPicker({
               />
               Close 10-1600 · south vestibule
             </label>
+            {campusDoorTests.map(({ key, label }) => (
+              <label key={key} className="campus-filter">
+                <input
+                  type="checkbox"
+                  checked={filters[key] === true}
+                  onChange={(event) =>
+                    onFilters({ ...filters, [key]: event.target.checked })
+                  }
+                />
+                Close {label}
+              </label>
+            ))}
           </details>
           <details className="campus-profile-guide">
             <summary>How landings and stops work</summary>
             <p>
-              Directions end at the mapped hallway stop or doorway. Only
-              ordinary walking links are used.
+              Directions end at the mapped hallway stop or doorway. Measured
+              stairs can shorten a walk between floors. Choose Avoid lifts to
+              test a path without them.
             </p>
             <p>
               Tap a landing for directions. “Up 1 m on Floor 1” stays on the

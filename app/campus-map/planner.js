@@ -79,6 +79,10 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
   }
   const closedDoor=(tag,o)=>tag!=null&&o.closed?.length&&
     o.closed.some(id=>id!=null&&String(id)===String(tag));
+  // This option cannot grant access to an unmarked sibling flight. In the
+  // visitor projection a measured link retains its checked flag, but there
+  // is no general trial mode. Other links require explicit atlas review.
+  const measuredWalk=o=>o.measured===true&&!o.trial&&!o.staff&&(!o.mode||o.mode==='walk');
   function permitted(e,o){
     if(closedDoor(e.door,o)||closedDoor(e.gateEnd,o))return false;
     // A single alternate entry serves the theatre support room. Opening
@@ -92,7 +96,10 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
     }
     if(e.within && (!o.permission||o.within!==e.within))return false;
     if(e.need && e.need.length && !o.permission)return false;
-    if(e.option!=null && (!o.trial||o.mode==='strict'||o.mode==='nosteps'))return false;
+    if(e.option!=null||e.checked===true){
+      const isolated=e.option!=null&&o.trial===true&&(!o.mode||o.mode==='walk');
+      if(!isolated && !(e.checked===true&&measuredWalk(o)))return false;
+    }
     if((o.mode==='nosteps'||o.mode==='strict') && (e.k==='local-steps'||e.k==='stairs'||e.k==='sill'))return false;
     if(e.flags){
       if(o.mode==='strict' && e.flags.some(f=>['low','shutter','03-1101'].includes(f)))return false;
@@ -100,7 +107,8 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
     }
     if(e.change!=null){
       const h=T[e.change];
-      if(closedDoor(h.k,o)||closedDoor(h.id,o))return false;
+      if(closedDoor(h.k,o)||closedDoor(h.id,o)||closedDoor(h.nativeId,o))return false;
+      if(e.checked===true&&h.checked!==true)return false;
       if(o.skipUncertain&&h.uncertain)return false;
       if(o.mode==='strict'&&(h.uncertain||(h.k==='ramp'&&((h.maxGrade??100)>100/12||(h.gap||0)>2||(h.width||0)<.9))))return false;
     }
@@ -108,7 +116,7 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
   }
   const staff = S ? {v:S.coords.map(pt=>[...pt,S.level]),e:S.edges.map(([a,b,m,door,key])=>({a,b,m,k:door?'door':'walk',door,need:key==null?['Staff']:['Staff',P[key].n]}))}:null;
   function build(o){
-    let key=JSON.stringify([!!o.avoidSills,!!o.staff,!!o.permission,!!o.trial,String(o.oneTrial??''),o.mode||'walk',o.closed||[],!!o.office,!!o.skipUncertain,!!permitEntry(o),o.gate||0,o.within||null]);
+    let key=JSON.stringify([!!o.avoidSills,!!o.staff,!!o.permission,!!o.trial,measuredWalk(o),String(o.oneTrial??''),o.mode||'walk',o.closed||[],!!o.office,!!o.skipUncertain,!!permitEntry(o),o.gate||0,o.within||null]);
     if(cache.has(key))return cache.get(key);
     let v=o.staff?staff.v:permitEntry(o)?extension.v:V,es=o.staff?staff.e:permitEntry(o)?extension.e:E;
     let adj=v.map(()=>[]);
@@ -153,7 +161,107 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
     return ends.filter(u=>!p.doors.some(([v,tag])=>u===v&&closedDoor(tag,o))||
       p.doors.some(([v,tag])=>u===v&&!closedDoor(tag,o)));
   }
+  // Equal distances are common around an island of shelving or a stair core.
+  // Pick the same orientation for either request and return the actual walking
+  // order. No turn preference may add even a millimetre or open a closed edge.
   function solve(start,end,g){
+    if(!start.length||!end.length)return null;
+    const reverse=Math.min(...start)>Math.min(...end);
+    const r=reverse?shortest(end,start,g):shortest(start,end,g);
+    if(reverse&&r){
+      r.vs.reverse();r.js.reverse();
+      r.m=r.js.reduce((s,j)=>s+g.es[j].m,0);
+    }
+    return r;
+  }
+
+  function chooseWalk(goals,prev,ties,g){
+    const {es,v}=g;
+    // Fast path when no station in the shortest chain has a second parent.
+    const vs=[goals[0]],js=[];
+    let u=vs[0];
+    while(prev[u]>=0&&!ties?.has(u)){
+      const j=prev[u],e=es[j];
+      u=e.a+e.b-u;js.push(j);vs.push(u);
+    }
+    if(goals.length===1&&prev[u]<0)return {vs:vs.reverse(),js:js.reverse()};
+
+    // Work backwards over only equal-distance predecessors in the active
+    // graph. An incoming path at the same vertex can give a different turn,
+    // so memoise per outgoing edge. Height changes split the horizontal runs.
+    const memo=new Map(),arms=new Map();
+    function approach(j,at){
+      if(j<0||es[j].change!=null)return null;
+      const e=es[j],a=e.a===at;
+      const points=e.via||[];
+      for(let i=0;i<=points.length;i++){
+        const xy=i===points.length?v[a?e.b:e.a]:points[a?i:points.length-1-i];
+        if(Math.abs(xy[0]-v[at][0])+Math.abs(xy[1]-v[at][1])>1e-9)return xy;
+      }
+      return null;
+    }
+    function turn(count,a,b,c){
+      if(!a||!b||!c)return;
+      const ax=b[0]-a[0],ay=b[1]-a[1],cx=c[0]-b[0],cy=c[1]-b[1];
+      const angle=Math.atan2(Math.abs(ax*cy-ay*cx),ax*cx+ay*cy)*180/Math.PI;
+      if(angle>=12-1e-6)count[3]++;
+      count[4]+=Math.round(angle*1000);
+    }
+    function cost(j){
+      if(arms.has(j))return arms.get(j);
+      const e=es[j];
+      // The profile has already excluded every ineligible edge. At an exact
+      // tie avoid extra controlled crossings, raised sills and transfers. Then
+      // minimise turns and deflection. Only count the remaining restricted
+      // links last to avoid penalising a straight hall for having more nodes.
+      const restricted=e.need?.length?1:0;
+      const gate=restricted&&(e.door!=null||e.gateEnd!=null||e.within!=null);
+      const c=[gate?1:0,e.sillMm>0?1:0,e.change!=null?1:0,0,0,restricted];
+      if(e.change==null&&e.via?.length){
+        const p=[v[e.a],...e.via,v[e.b]];
+        for(let i=1;i+1<p.length;i++)turn(c,p[i-1],p[i],p[i+1]);
+      }
+      arms.set(j,c);return c;
+    }
+    function prefer(a,b){
+      if(!b)return true;
+      for(let k=0;k<a.score.length;k++){
+        if(a.score[k]!==b.score[k])return a.score[k]<b.score[k];
+      }
+      if(a.u!==b.u)return a.u<b.u;
+      if(a.parent?.u!==b.parent?.u)return (a.parent?.u??-1)<(b.parent?.u??-1);
+      return (es[a.j]?.sourceIndex??a.j)<(es[b.j]?.sourceIndex??b.j);
+    }
+    function best(u,out){
+      const code=(out+1)*v.length+u;
+      if(memo.has(code))return memo.get(code);
+      if(prev[u]<0)return {u,j:-1,score:[0,0,0,0,0,0]};
+      let chosen=null;
+      for(const j of ties?.get(u)??[prev[u]]){
+        const edge=es[j],before=edge.a+edge.b-u;
+        const parent=best(before,j),c=cost(j);
+        const score=parent.score.map((n,k)=>n+c[k]);
+        turn(score,approach(j,u),v[u],approach(out,u));
+        const item={u,j,parent,score};
+        if(prefer(item,chosen))chosen=item;
+      }
+      memo.set(code,chosen);return chosen;
+    }
+    let path=null;
+    for(const u of goals){
+      const chain=best(u,-1);
+      if(prefer(chain,path))path=chain;
+    }
+    vs.length=0;js.length=0;
+    while(path){
+      vs.push(path.u);
+      if(path.j>=0)js.push(path.j);
+      path=path.parent;
+    }
+    return {vs:vs.reverse(),js:js.reverse()};
+  }
+
+  function shortest(start,end,g){
     const {comp,v,adj,es}=g;
     const valid=new Set(end.map(u=>comp[u]).filter(c=>c>=0));
     const roots=[...new Set(start)].filter(u=>valid.has(comp[u]));
@@ -180,19 +288,30 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
       return ans;
     }
     for(const u of roots){seen[u]=0;add(u,0);}
+    const goals=[];let limit=Infinity,ties;
     while(heap.length){
       const [u,m]=pop();if(m!==seen[u])continue;
+      if(m>limit+1e-10)break;
       if(target.has(u)){
-        const vs=[u],js=[];let x=u;
-        while(prev[x]>=0){const j=prev[x],e=es[j];x=e.a+e.b-x;vs.push(x);js.push(j);}
-        return {vs:vs.reverse(),js:js.reverse(),m};
+        goals.push(u);limit=Math.min(limit,m);
+        if(target.size===1)break;
+        continue;
       }
       for(const j of adj[u]){
         const e=es[j],w=e.a+e.b-u,y=m+e.m;
-        if(y+1e-10<seen[w]){seen[w]=y;prev[w]=j;add(w,y);}
+        if(y+1e-10<seen[w]){
+          seen[w]=y;prev[w]=j;ties?.delete(w);add(w,y);
+        }else if(m<seen[w]&&Math.abs(y-seen[w])<=1e-10&&prev[w]!==j){
+          if(!ties)ties=new Map();
+          if(!ties.has(w))ties.set(w,[prev[w]]);
+          ties.get(w).push(j);
+        }
       }
     }
-    return null;
+    if(!goals.length)return null;
+    const route=chooseWalk(goals,prev,ties,g);
+    route.m=route.js.reduce((sum,j)=>sum+es[j].m,0);
+    return route;
   }
   function describe(r,g,o){
     const {es,v}=g;
@@ -230,11 +349,11 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
       if(e.a!==a)via.reverse();
       for(const k of e.need||[]){need.add(k);if(!leg.need.includes(k))leg.need.push(k);}
       if(e.sillMm>0){
-        const door=e.door??e.gateEnd;
+        const door=e.door??e.gateEnd??e.sillKey;
         if(door!=null)raised.set(door,e.sillMm);
       }
       for(const k of e.flags||[]){flags.add(k);if(!leg.flags.includes(k))leg.flags.push(k);}
-      if(e.option!=null){tests.add(e.option);if(!leg.trials.includes(e.option))leg.trials.push(e.option);}
+      if(e.option!=null&&!(e.checked&&measuredWalk(o))){tests.add(e.option);if(!leg.trials.includes(e.option))leg.trials.push(e.option);}
       // A threshold may be split at its centre. Keep one ordered reference
       // even if both halves carry gateEnd or another door precedes it.
       const linked=e.gateEnd==null?[e.door]:e.a===a?[e.door,e.gateEnd]:[e.gateEnd,e.door];
@@ -247,7 +366,7 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
         leg.m+=e.m;leg.end=b;leg.points.push(...via,v[b].slice(0,2));
       }
     });
-    return {...r,legs:parts,changes,sills:[...raised],options:[...tests],flags:[...flags],access:[...need],doors,
+    return {...r,legs:parts,changes,measured:measuredWalk(o)?changes.filter(c=>c.checked===true).map(c=>c.change):[],sills:[...raised],options:[...tests],flags:[...flags],access:[...need],doors,
       ...(r.js.some(j=>es[j].within)?{inside:o.within}:{}),staff:!!o.staff,local:!!o.staff||g.root<0||g.comp[r.vs[0]]!==g.root};
   }
   function journeyBase(i,k,o={}){

@@ -29,6 +29,9 @@ import {
 } from "../../app/indoor-project/campus-hallways";
 import {
   CAMPUS_SOURCE,
+  campusProjectLink,
+  campusViewerHash,
+  rotundaWalkway,
   type CampusProfile,
 } from "../../app/indoor-project/campus-link";
 import {
@@ -1236,7 +1239,7 @@ test("the hall stop supplement never replaces a source record or crosses into an
   const original = host("07-239 East landing");
   original.records[0].access = "staff";
   const projected = campusVisitorRecords(original);
-  assert.equal(projected.length, 4);
+  assert.equal(projected.length, 5);
   assert.equal(projected[0], original.records[0]);
   assert.equal(centralEndpoint(projected[0]), false);
 });
@@ -1463,4 +1466,78 @@ test("Conference wing trips distinguish a preferred walk from a closed lift", ()
     assert.match(stopped.warnings.join(" "), /disconnected/i);
     assert.doesNotMatch(stopped.warnings.join(" "), /unconfirmed landing/i);
   }
+});
+
+test("Floor 4 Rotunda routes use only the walkway beside the opening", async (t) => {
+  const calls = workerTransport(t);
+  const source = host("04-445", "04-422");
+  const area = source.records[0];
+  area.walkable = false;
+  area.levelId = 402_367;
+  const project = campusNavigationData(source);
+  const alias = project.records.find((r) => r.key === rotundaWalkway.key)!;
+  assert.ok(alias);
+  assert.equal(alias.number, "04-445 walkway");
+  assert.equal(alias.levelId, 402_367);
+  assert.equal(centralEndpoint(area), false);
+  assert.equal(centralEndpoint(alias), true);
+  assert.equal(relatedStop(area, project.records)?.target, alias);
+  assert.deepEqual(project.records, campusVisitorRecords(source));
+  assert.equal(campusFocusTargets(area, source).length, 0);
+  const [x, y] = db.v[4852];
+  assert.deepEqual(
+    campusFocusTargets(alias, source)[0].position,
+    geographicPoint(source, [x, -y]),
+  );
+  assert.equal(key("04-445"), rotundaWalkway.atlasKey);
+  assert.match(refusal("04-422", "04-445"), /non-walkable/);
+  for (const [from, to] of [
+    [key("04-422"), alias.key],
+    [alias.key, key("04-422")],
+  ]) {
+    const target = campusProjectLink(CAMPUS_SOURCE, {
+      from,
+      to,
+      mode: "walk",
+    })!;
+    const handoff = campusViewerHash(target.slice("/projects/campus".length))!;
+    assert.equal(
+      new URLSearchParams(handoff.slice(9)).get(
+        from === alias.key ? "from" : "to",
+      ),
+      area.key,
+    );
+    for (const mode of ["walk", "nosteps", "strict"] as const) {
+      const result = await routeCentral(
+        project,
+        from,
+        to,
+        mode,
+        [],
+        new AbortController().signal,
+      );
+      assert.ok(result.route);
+      assert.match(result.warnings.join(" "), /Rotunda walkway/);
+      const node = result.route.reviewedPortalNodes?.at(
+        from === alias.key ? 0 : -1,
+      );
+      assert.equal(node?.id, "central:4852");
+      assert.equal(node?.roomKey, alias.key);
+      assert.ok(
+        result.route.edges.every(
+          (e) => e.kind !== "stairs" && e.kind !== "elevator",
+        ),
+      );
+    }
+  }
+  assert.equal(calls.length, 6);
+  const moved = structuredClone(db);
+  moved.places.find((p) => p.n === "04-445")!.d = [4751];
+  const no = makeCentralSolver(moved)({
+    from: alias.key,
+    to: key("04-422"),
+    mode: "walk",
+    closed: [],
+  });
+  assert.ok("error" in no);
 });

@@ -7,6 +7,14 @@ export type CampusFilters = Readonly<{
   avoidSills: boolean;
   close1500: boolean;
   close1600: boolean;
+  measured?: boolean;
+  avoidLifts?: boolean;
+  closeSideDoor?: boolean;
+  closeWestLanding?: boolean;
+  close149?: boolean;
+  close140?: boolean;
+  closeWest10?: boolean;
+  closeEast10?: boolean;
 }>;
 const storageKey = "indoor-route-filters:" + CAMPUS_SOURCE.modelSha256;
 let fallback: CampusFilters | undefined;
@@ -17,6 +25,14 @@ function checked(value?: Partial<CampusFilters> | null): CampusFilters {
     avoidSills: value?.avoidSills === true,
     close1500: value?.close1500 === true,
     close1600: value?.close1600 === true,
+    measured: value?.measured === true,
+    avoidLifts: value?.avoidLifts === true,
+    closeSideDoor: value?.closeSideDoor === true,
+    closeWestLanding: value?.closeWestLanding === true,
+    close149: value?.close149 === true,
+    close140: value?.close140 === true,
+    closeWest10: value?.closeWest10 === true,
+    closeEast10: value?.closeEast10 === true,
   };
 }
 
@@ -52,15 +68,49 @@ export function closedVestibuleDoors(filters: CampusFilters): string[] {
   ];
 }
 
+export const campusDoorTests = [
+  { key: "closeSideDoor", label: "08 side door · 1948987", id: "1948987" },
+  {
+    key: "closeWestLanding",
+    label: "08 west landing · 1630256",
+    id: "1630256",
+  },
+  { key: "close149", label: "08-149 south link · 2014854", id: "2014854" },
+  { key: "close140", label: "08-140 north link · 2014934", id: "2014934" },
+  { key: "closeWest10", label: "08–10 west door · 1501580", id: "1501580" },
+  { key: "closeEast10", label: "08–10 east door · 1501582", id: "1501582" },
+] as const;
+
+export function closedCampusLinks(filters: CampusFilters): string[] {
+  return [
+    ...closedVestibuleDoors(filters),
+    ...(filters.avoidLifts === true ? ["elevator"] : []),
+    ...campusDoorTests
+      .filter(({ key }) => filters[key] === true)
+      .map(({ id }) => id),
+  ];
+}
+
+export function campusClosedNames(filters: CampusFilters) {
+  return [
+    ...(filters.close1500 ? ["10-1500"] : []),
+    ...(filters.close1600 ? ["10-1600"] : []),
+    ...campusDoorTests
+      .filter(({ key }) => filters[key] === true)
+      .map(({ label }) => label.split(" · ")[0]),
+  ];
+}
+
 export function campusFilterNote(
   profile: CampusProfile,
   filters: CampusFilters,
 ) {
-  const closed = [
-    ...(filters.close1500 ? ["10-1500"] : []),
-    ...(filters.close1600 ? ["10-1600"] : []),
-  ];
+  const closed = campusClosedNames(filters);
   return [
+    filters.avoidLifts ? "Avoiding lifts." : "",
+    filters.measured === true && profile === "walk"
+      ? "Measured stairs enabled. Confirm access on site."
+      : "",
     profile === "strict" || filters.avoidSills
       ? "Avoiding mapped raised sills."
       : "",
@@ -70,7 +120,7 @@ export function campusFilterNote(
     .join(" ");
 }
 
-/** Apply only local restrictions before the checked atlas processes its
+/** Apply only known local settings before the checked atlas processes its
  * original handoff. Nothing in the URL can select a door, setting or grant. */
 export function campusFilterHandoff(
   hash: string,
@@ -81,15 +131,20 @@ export function campusFilterHandoff(
     excluded.filter((id) => Number.isSafeInteger(id) && id > 0).map(String),
   );
   const ids = JSON.stringify([...stairs]);
-  const doors = JSON.stringify(closedVestibuleDoors(filters));
+  const doors = JSON.stringify(closedCampusLinks(filters));
+  const measured =
+    filters.measured === true &&
+    hash.startsWith("#handoff?") &&
+    new URLSearchParams(hash.slice(9)).get("profile") === "walk";
   const query = JSON.stringify(hash).replaceAll("<", String.raw`\u003c`);
   return (
-    "(settings.closed=db.t.filter(t=>(t.k==='stairs'||t.k==='local-steps')&&" +
+    "(settings.closed=" +
     ids +
-    ".includes(t.id)).map(t=>t.id).concat(" +
+    ".filter(id=>db.t.some(t=>(t.k==='stairs'||t.k==='local-steps')&&(t.id===id||t.nativeId===id))).concat(" +
     doors +
     "),settings.avoidSills=" +
     String(filters.avoidSills === true) +
+    (measured ? ",settings.measured=true" : "") +
     "," +
     query +
     ")"

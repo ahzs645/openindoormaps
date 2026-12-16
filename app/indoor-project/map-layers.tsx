@@ -144,6 +144,8 @@ export function PreparedProjectMapLayers({
   circulationOnly,
   network,
   centralStairs,
+  measured = false,
+  avoidLifts = false,
   heldPaths = false,
   roomThree: requestedRoomThree,
   overviewLocked = false,
@@ -181,6 +183,8 @@ export function PreparedProjectMapLayers({
   network: boolean;
   /** Defined only for an opted-in, matching campus visitor. */
   centralStairs?: readonly number[];
+  measured?: boolean;
+  avoidLifts?: boolean;
   heldPaths?: boolean;
   roomThree: boolean;
   overviewLocked?: boolean;
@@ -208,9 +212,25 @@ export function PreparedProjectMapLayers({
   const centralLines = useMemo(
     () =>
       network && !review && centralStairs
-        ? campusHallways(data, levelIds, building, centralStairs)
+        ? campusHallways(
+            data,
+            levelIds,
+            building,
+            centralStairs,
+            measured,
+            avoidLifts,
+          )
         : undefined,
-    [network, review, centralStairs, data, levelIds, building],
+    [
+      network,
+      review,
+      centralStairs,
+      data,
+      levelIds,
+      building,
+      measured,
+      avoidLifts,
+    ],
   );
   const hasNativeMaterial =
     visitorContext?.nativeMaterialSections ?? !!data.nativeMaterialSections;

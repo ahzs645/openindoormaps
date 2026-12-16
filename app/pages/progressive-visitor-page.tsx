@@ -2183,6 +2183,10 @@ export default function ProgressiveVisitorPage() {
                       building={current.scope.building}
                       route={route}
                       excluded={excludedStairs}
+                      measured={
+                        central === "walk" && campus.filters.measured === true
+                      }
+                      avoidLifts={campus.filters.avoidLifts === true}
                       physical={physicalPaths}
                       datum={current.context?.floorDatumFeet}
                     />

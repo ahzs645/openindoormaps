@@ -3443,6 +3443,11 @@ export default function IndoorProjectPage() {
                   centralStairs={
                     centralProfile ? stairExclusions.ids : undefined
                   }
+                  measured={
+                    centralProfile === "walk" &&
+                    campus.filters.measured === true
+                  }
+                  avoidLifts={campus.filters.avoidLifts === true}
                   heldPaths={!centralProfile && heldPaths}
                   roomThree={view === "3d" || view === "relative"}
                   overviewLocked={keepBuildingOverview && !review}

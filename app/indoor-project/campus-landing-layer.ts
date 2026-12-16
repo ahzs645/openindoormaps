@@ -89,6 +89,31 @@ export function landingCaption(label: string, name?: unknown) {
   );
 }
 
+/** Two runs of a repeated stair assembly can share the same source ID and
+ * floor. Only the run to the itinerary's next floor is a boarding point. */
+export function landingCue(
+  journey: ReturnType<typeof asItinerary>,
+  connectorId: string,
+  levelId: number,
+  targetLevelId?: number,
+) {
+  if (journey && targetLevelId !== undefined) {
+    const step = journey.campusChanges.find(
+      (leg) =>
+        leg.id === connectorId &&
+        leg.from === levelId &&
+        leg.to === targetLevelId,
+    );
+    if (!step) return;
+    return journeyLabel(
+      { ...journey, campusChanges: [step] },
+      connectorId,
+      levelId,
+    );
+  }
+  return journeyLabel(journey, connectorId, levelId);
+}
+
 /** Shared visitor overlay. Project each landing at the same elevation as its
  * walking ribbon. Ground-level symbols can disappear under elevated slabs. */
 export function campusLandingLayer(
@@ -220,10 +245,11 @@ export function campusLandingLayer(
       }
       for (const f of guides.pathConnections.features) {
         if (f.geometry.type !== "Point" || !f.properties) continue;
-        const cue = journeyLabel(
+        const cue = landingCue(
           journey,
           f.properties.connectorId,
           f.properties.levelId,
+          f.properties.measured ? f.properties.toLevelId : undefined,
         );
         const p = cue
           ? { ...f.properties, ...cue, compactLabel: cue.label }
@@ -235,10 +261,19 @@ export function campusLandingLayer(
         button.type = "button";
         button.className = "campus-landing";
         button.dataset.connector = p.connectorId;
+        if (p.measured) {
+          button.dataset.measured = "true";
+          button.dataset.edge = String(p.edgeId);
+          button.dataset.targetLevel = String(p.toLevelId);
+        }
         if (cue) button.dataset.boarding = "true";
         button.dataset.level = String(p.levelId);
         button.dataset.kind = p.kind;
-        button.setAttribute("aria-label", detail.replace("\n", ". "));
+        button.setAttribute(
+          "aria-label",
+          (p.measured ? "Measured stairs. " : "") +
+            detail.replaceAll("\n", ". "),
+        );
         button.setAttribute("aria-expanded", "false");
         button.title = label;
         const icon = document.createElement("span");

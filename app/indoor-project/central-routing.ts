@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   campusFilterNote,
-  closedVestibuleDoors,
+  closedCampusLinks,
   defaultCampusFilters,
   type CampusFilters,
 } from "./campus-filters";
@@ -155,7 +155,7 @@ export async function routeCentral(
     return failure("The current project needs its own route network.");
   const closed = new Set([
     ...excluded.map(String),
-    ...closedVestibuleDoors(filters),
+    ...closedCampusLinks(filters),
   ]);
   if (data.records.length > 0) {
     for (const key of [from, to]) {
@@ -178,6 +178,9 @@ export async function routeCentral(
       mode,
       closed: [...closed],
       avoidSills: filters.avoidSills === true,
+      ...(filters.measured === true && mode === "walk"
+        ? { measured: true }
+        : {}),
     },
     signal,
   );

@@ -7,7 +7,12 @@ export function createPlanner(data: CentralData): {
   journey(
     from: number,
     to: number,
-    options: { mode: CampusProfile; closed: string[]; avoidSills?: boolean },
+    options: {
+      mode: CampusProfile;
+      closed: string[];
+      avoidSills?: boolean;
+      measured?: boolean;
+    },
   ): {
     vs: number[];
     js: number[];
@@ -19,5 +24,6 @@ export function createPlanner(data: CentralData): {
     campusViaUncertainLift?: boolean;
     access: string[];
     options: number[];
+    measured: number[];
   } | null;
 };

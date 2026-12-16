@@ -321,6 +321,8 @@ function PublishedLayers({
             building={props.building}
             route={props.route}
             excluded={props.centralStairs}
+            measured={props.measured}
+            avoidLifts={props.avoidLifts}
             physical={false}
           />
         )}

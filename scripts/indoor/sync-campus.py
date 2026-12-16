@@ -3,7 +3,26 @@ No private project, authoring receipt, native route or approval is modified.
 """
 from pathlib import Path
 import argparse, hashlib, json, gzip, collections, sys, re
-from build_campus_overlay import build, read_rows, MODEL, ROOMS
+from build_campus_overlay import build, read_rows, MODEL, ROOMS, xy
+from campus_stair_heights import heights, CHANGES
+
+# Reviewed flight -> source edge and exact planar approaches. An approach
+# can serve two flights. The source may carry other trials in the same group.
+WALKS = {
+    55:(6707,(6704,6705,6706,6711)),
+    56:(6709,(6708,6710,6711)),
+    57:(6715,(6712,6713,6714,6719)),
+    58:(6717,(6716,6718,6719)),
+    60:(6725,(6723,6724,6726,6732)),
+    61:(6727,(6728,6732,6733)),
+    63:(6736,(6704,6705,6734,6735)),
+    64:(6739,(6737,6738,6743)),
+    65:(6741,(6740,6742,6743)),
+    68:(6757,(6756,)),
+    72:(6763,(6762,)),
+}
+STAIR_SEAL = '00e78f7dcd7aab6b9fb0aac1390ee045d06cbe4ceb82929863e49ff3d5ad1e20'
+
 
 def sha(b):return hashlib.sha256(b).hexdigest()
 def load(p):return json.loads(p.read_bytes())
@@ -38,6 +57,34 @@ def build_option(graph,viewer,sourcefile,checks,project):
     for p,(_,z) in levels.items():check(abs(z*.3048-g['levels'][p])<.0001,'Mismatched height '+p)
     ramps={str(x['nativeRampId']):x for x in facts['indoorRamps']['ramps']}
     clean=[]; shifts=[]; plane={}
+    # A positive whitelist, checked against the individual placements and all
+    # stations. Do not admit a new flight by tagging an arbitrary trial.
+    rows=[[i,e,g['v'][e['a']],g['v'][e['b']]] for i,e in enumerate(g['e']) if e.get('checked')]
+    flights=[[i,h] for i,h in enumerate(g['t']) if h.get('checked')]
+    seal=sha(json.dumps([rows,flights],sort_keys=True,separators=(',',':')).encode())
+    check(seal==STAIR_SEAL and tuple(WALKS)==CHANGES and [i for i,_ in flights]==list(CHANGES),
+          'Measured stair placements or approaches changed')
+    needed={i for k,arms in WALKS.values() for i in (k,*arms)}
+    check({i for i,*_ in rows}==needed and len(needed)==38,'Measured stair edges changed')
+    optional=[]
+    for i,e,va,vb in rows:
+        check(e.get('option') is not None and e.get('checked') is True and
+              not set(e).intersection({'entry','need','staff','permission','within','requiresClosed','controlled'}),
+              'Access-controlled stair')
+        row=select(e,'a b m k via door gateEnd flags change sillMm checked')
+        row['sourceIndex']=i
+        if 'change' in row:
+            t=row['change']
+            h=g['t'][t]
+            check(h['k']==e['k']=='stairs' and h['edge']==WALKS[t][0]==i and h['checked'] is True and
+                  va[2]!=vb[2] and h['nativeId'].isdigit(),'Bad stair reference')
+            row['z']=heights(g,t)
+            check(abs(levels[va[2]][1]-row['z'][0])<0.001 and abs(levels[vb[2]][1]-row['z'][-1])<0.001,
+                  'Stair heights and levels disagree')
+        else:
+            check(va[2]==vb[2] and e['k'] in ('walk','door','sill'),'Unclassified measured approach')
+            plane[i]=e
+        optional.append(row)
     def allowed(e):
         return not any(e.get(k) for k in ['entry','within','need','staff','controlled','permission']) and e.get('option') is None and e.get('requiresClosed') is None
     for i,e in enumerate(g['e']):
@@ -188,6 +235,24 @@ def build_option(graph,viewer,sourcefile,checks,project):
               'Review public hall stop '+key)
         halls.append(dict(key=key,number=number,name=label,building=row['b'],plane=f,
                          levelId=levels[f][0],elevationFeet=levels[f][1],upper=row['kind']=='Landing'))
+    # The source host calls the whole 04-445 object non-walkable. Keep its
+    # original key unavailable for directions. The atlas sign represents a
+    # distinct Floor 4 walkway on the east side of the opening. Admit exactly
+    # this station and the two already approved corridor links either side.
+    walkway='approach:04-445:hall'
+    display='04-445 walkway'
+    sign=bykey['rm-402367-0f7849c1a3fd']
+    record=[sign,[g['e'][i] for i in [6630,6631]],[g['v'][i] for i in [6787,4852,4751]]]
+    check(sha(json.dumps(record,sort_keys=True,separators=(',',':')).encode())==
+          '8c8eee57cec0413b23b30b8a1196519c7e0a1306aa40a10b061b7fc98b5e5e15'
+          and sign['d']==sign['r']==[4852] and sign['status']=='Direct'
+          and sign['key'] not in anchored|direct and walkway not in bykey
+          and all(i in plane for i in (6630,6631)) and levels['4'][0]==402367,
+          'Review the separate Rotunda walkway and floor opening')
+    x,y,_=g['v'][4852]
+    anchors.append(dict(key=walkway,levelId=402367,point=[x,-y]))
+    halls.append(dict(key=walkway,number=display,name='Rotunda · stay on the walkway beside the floor opening',
+                      building='04',plane='4',levelId=402367,elevationFeet=levels['4'][1],upper=False))
     overlay['hallStops']=halls
     # Relationships describe nearby choices. Do not transfer endpoint lists,
     # merge duplicate numbers, or assign a route to a drawing reference.
@@ -210,8 +275,9 @@ def build_option(graph,viewer,sourcefile,checks,project):
         refs.append(dict(key=p['key'],relatedKey=target['key'],number=p['n'],label=target['n'],
                          reason=reason,levelId=levels[target['p']][0]))
     check(sum(item['reason']=='volume' for item in refs)==1,'Expected a single theatre volume')
+    refs.append(dict(key=sign['key'],relatedKey=walkway,number=sign['n'],label=display,
+                     reason='walkway',levelId=402367))
     overlay['references']=refs
-    dump(indoor/'campus-hallways.json',overlay)
     names={}
     # The campus plan uses nearest stops only as scope tags. Do not assign
     # rooms or create links by proximity. Also cover disconnected local groups.
@@ -226,24 +292,53 @@ def build_option(graph,viewer,sourcefile,checks,project):
     for h in shifts:
         own=OWNERS[h['id']].split('/')
         for v in [h['a'],h['b']]:heapq.heappush(todo,(0,own[0] if g['v'][v][2]=='1' else own[-1],v))
+    for t,h in flights:
+        sides=('07','06') if t==68 else (h['name'][:2],)*2
+        for u,b in zip((h['a'],h['b']),sides):heapq.heappush(todo,(0,b,u))
     while todo:
         dist,b,u=heapq.heappop(todo)
         if u in names:continue
         names[u]=b
         for v,l in adj[u]:
             if v not in names:heapq.heappush(todo,(dist+l,b,v))
-    # Only ordinary walking and local stops are projected into native directions.
-    # Keep stable graph indices. Permission, staff, trial and within-room edges
-    # are absent even if an unrecognized host tries to enable such a flag.
+    # Keep optional approaches out of the regular guide layer. Directions
+    # use the same immutable source indices for both arms and landings.
+    arms=[]; pins=[]
+    for row in optional:
+        i=row['sourceIndex']
+        a,b=row['a'],row['b']
+        pa,pb=g['v'][a],g['v'][b]
+        if 'change' in row:
+            t=row['change']
+            h=g['t'][t]
+            gates=sorted({g['e'][j]['door'] for j in WALKS[t][1] if 'door' in g['e'][j]})
+            for v,w in ((a,b),(b,a)):
+                pins.append(dict(edgeId=i,levelId=levels[g['v'][v][2]][0],building=names[v],
+                                 point=xy(g['v'][v]),connectorId=h['nativeId'],
+                                 targetLevelId=levels[g['v'][w][2]][0],steps=h['steps'],
+                                 name=h['name'],doorIds=gates))
+        else:
+            keep=sorted({g['t'][t]['nativeId'] for t,(_,edges) in WALKS.items() if i in edges})
+            check(keep,'Measured approach without a flight')
+            arms.append(dict(edgeId=i,levelId=levels[pa[2]][0],building=names[a],
+                             path=[xy(pt) for pt in (pa,*row.get('via',[]),pb)],stairIds=keep))
+    check(len(arms)==27 and len(pins)==22,'Missing measured stair guides')
+    overlay['measured']=dict(arms=arms,pins=pins)
+    dump(indoor/'campus-hallways.json',overlay)
+    # Only the public projection and this separately sealed opt-in subset
+    # reach native directions. Permission and trial controls stay in the atlas.
     places=[select(p,'n key b d doors role status approachSills volumeOnly relatedKey') for p in g['places']]
     for row in places:
         if row['key'] in hall_specs and row['key'].startswith('approach:'):
             row['hallNotice']=bykey[row['key']]['note']
     transfers=[select(h,'k id name steps up uncertain width maxGrade gap') if allowed(h) and h.get('service')=='Campus through' else {} for h in g['t']]
-    data=dict(source=source,graph=sha(src),v=g['v'],e=clean,t=transfers,reference=g['reference'],places=places,levels=levels,buildings=[names.get(i,'') for i in range(len(g['v']))])
+    for i,h in flights:
+        check(not transfers[i],'Duplicate measured transfer')
+        transfers[i]=select(h,'k id nativeId name steps up checked')
+    data=dict(source=source,graph=sha(src),v=g['v'],e=clean,checkedEdges=optional,t=transfers,reference=g['reference'],places=places,levels=levels,buildings=[names.get(i,'') for i in range(len(g['v']))])
     check(len(shifts)==53 and len(places)==1867 and len({p['key']for p in places})==len(places),'Review revised input')
     dump(output/'network.json',data)
-    dump(output/'stops.json',[p['key'] for p in places if p['d'] and p['n']!='04-445'])
+    dump(output/'stops.json',[p['key'] for p in places if p['d'] and p['n']!='04-445']+[walkway])
     # A bundled example is a pair of existing ordinary destinations.
     # Changing a sign never silently repoints the link to a different door.
     by_name={}
@@ -266,7 +361,8 @@ def build_option(graph,viewer,sourcefile,checks,project):
     (output/'planner.js').write_text('// Generated from the reviewed campus planner. Rebuild via sync-campus.py.\n'+content+'\nexport { createPlanner };\n')
     archive=gzip.compress(html,compresslevel=8,mtime=0)
     (output/'atlas.bin').write_bytes(archive)
-    info=dict(source=source,graph=sha(src),planner=sha(planner.encode()),atlas=sha(html),asset=sha(archive),overlay=sha((indoor/'campus-hallways.json').read_bytes()),network=sha((output/'network.json').read_bytes()),vertices=len(g['v']),centralEdges=len(clean),transfers=len(shifts))
+    info=dict(source=source,graph=sha(src),planner=sha(planner.encode()),atlas=sha(html),asset=sha(archive),overlay=sha((indoor/'campus-hallways.json').read_bytes()),network=sha((output/'network.json').read_bytes()),vertices=len(g['v']),centralEdges=len(clean),transfers=len(shifts),
+              measured=[[r['sourceIndex'],r['a'],r['b'],r.get('change',-1),int(transfers[r['change']]['nativeId']) if 'change' in r else 0] for r in optional])
     dump(output/'manifest.json',info)
     print(json.dumps(info,indent=2))
 

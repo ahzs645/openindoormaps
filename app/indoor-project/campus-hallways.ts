@@ -243,6 +243,8 @@ export function campusHallways(
   levelIds: readonly number[],
   building: string,
   excludedNativeStairIds: readonly number[] = [],
+  measured = false,
+  avoidLifts = false,
 ): CampusOverlay | undefined {
   if (!supportsCampusHallways(data) || !campusFloorForLevels(levelIds))
     return undefined;
@@ -282,6 +284,7 @@ export function campusHallways(
     if (
       !levels.has(stop.levelId) ||
       !scope(stop.building) ||
+      (stop.kind === "elevator" && avoidLifts) ||
       (stop.kind === "stairs" && excluded.has(Number(stop.id)))
     )
       continue;
@@ -314,6 +317,59 @@ export function campusHallways(
       },
       geometry: { type: "Point", coordinates: project(stop.point) },
     });
+  }
+
+  // The checked approaches lie entirely on their own level. Never project
+  // the rising flight as an XY shortcut on either floor. A shared landing
+  // still needs its path when only one of the adjoining stairs is closed.
+  if (measured === true && preview.measured) {
+    for (const arm of preview.measured.arms) {
+      if (!levels.has(arm.levelId) || !scope(arm.building)) continue;
+      const stairIds = arm.stairIds.filter((id) => !excluded.has(Number(id)));
+      if (stairIds.length === 0) continue;
+      hallwayPaths.features.push({
+        type: "Feature",
+        id: arm.edgeId,
+        properties: {
+          role: "trunk",
+          measured: true,
+          levelId: arm.levelId,
+          edgeId: arm.edgeId,
+          stairIds,
+        },
+        geometry: { type: "LineString", coordinates: arm.path.map(project) },
+      });
+    }
+    for (const pin of preview.measured.pins) {
+      const { levelId, targetLevelId, connectorId, edgeId, steps } = pin;
+      if (
+        !levels.has(levelId) ||
+        !scope(pin.building) ||
+        excluded.has(Number(connectorId))
+      )
+        continue;
+      const text = landingText(steps + " steps", levelId, targetLevelId);
+      pathConnections.features.push({
+        type: "Feature",
+        // A repeated assembly can serve two different floors from one level.
+        id: "measured:" + edgeId + "@" + levelId,
+        properties: {
+          ...text,
+          role: "transition",
+          kind: "stairs",
+          measured: true,
+          connectorId,
+          edgeId,
+          edgeIds: [edgeId],
+          levelId,
+          steps,
+          landingName: pin.name,
+          doorIds: pin.doorIds,
+          detail: pin.name + "\n" + text.label + "\nCheck access on site",
+        },
+        geometry: { type: "Point", coordinates: project(pin.point) },
+      });
+    }
   }
 
   // Short rises join physical planes within a campus floor. A raw level view

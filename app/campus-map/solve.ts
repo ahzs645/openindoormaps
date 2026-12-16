@@ -1,5 +1,7 @@
 import { createPlanner } from "./planner.js";
 import {
+  atlasTarget,
+  rotundaWalkway,
   matchesCampusSource,
   type CampusProfile,
 } from "../indoor-project/campus-link";
@@ -20,6 +22,8 @@ type Place = {
   approachSills?: [number, number, number][];
 };
 type Transfer = {
+  nativeId?: string;
+  checked?: boolean;
   id: string;
   k: string;
   name: string;
@@ -31,6 +35,7 @@ type Transfer = {
   width?: number;
 };
 type Segment = {
+  checked?: boolean;
   a: number;
   b: number;
   m: number;
@@ -50,6 +55,7 @@ export type CentralData = {
   places: Place[];
   v: [number, number, string][];
   e: Segment[];
+  checkedEdges: Segment[];
   t: Transfer[];
   levels: Record<string, [number, number]>;
   reference: number;
@@ -61,6 +67,7 @@ export type CentralRequest = {
   mode: CampusProfile;
   closed: string[];
   avoidSills?: boolean;
+  measured?: boolean;
 };
 export type CentralLeg = {
   name: string;
@@ -112,14 +119,50 @@ export function makeCentralSolver(db: CentralData) {
     !matchesCampusSource(db.source) ||
     db.graph !== manifest.graph ||
     db.v.length !== manifest.vertices ||
-    db.e.length !== manifest.centralEdges
+    db.e.length !== manifest.centralEdges ||
+    !Array.isArray(db.checkedEdges) ||
+    db.checkedEdges.length !== manifest.measured.length
   )
     throw new Error("Campus graph and map revisions do not match.");
   // Native directions have no elevated-access or trial option. A mismatched
   // projection must never introduce a shortcut through a controlled section.
+  const segments = [...db.e, ...db.checkedEdges];
+  const measuredIds = new Set(manifest.measured.map((row) => row[0]));
+  const flights = new Set(
+    manifest.measured.map((row) => row[3]).filter((i) => i >= 0),
+  );
   if (
-    db.e.some((e) =>
+    db.e.some(
+      (e) =>
+        "checked" in e ||
+        measuredIds.has(e.sourceIndex) ||
+        (e.change != null && flights.has(e.change)),
+    ) ||
+    db.t.some((h, i) => flights.has(i) !== (h.checked === true)) ||
+    db.checkedEdges.some((e, i) => {
+      const [edge, a, b, change, native] = manifest.measured[i];
+      if (
+        e.checked !== true ||
+        e.sourceIndex !== edge ||
+        e.a !== a ||
+        e.b !== b ||
+        (e.change ?? -1) !== change
+      )
+        return true;
+      if (change < 0) return e.k !== "walk" && e.k !== "door" && e.k !== "sill";
+      const h = db.t[change];
+      return (
+        h?.k !== "stairs" ||
+        e.k !== "stairs" ||
+        h.nativeId !== String(native) ||
+        !h.steps ||
+        !e.z ||
+        e.z.length !== (e.via?.length ?? 0) + 2
+      );
+    }) ||
+    [...segments, ...db.t].some((e) =>
       [
+        "controlled",
         "need",
         "option",
         "within",
@@ -131,7 +174,7 @@ export function makeCentralSolver(db: CentralData) {
     )
   )
     throw new Error("The walking graph contains a review-only link.");
-  const planner = createPlanner(db);
+  const planner = createPlanner({ ...db, e: segments });
   const indices = new Map(db.places.map((p, i) => [p.key, i]));
   function level(u: number) {
     return db.levels[db.v[u][2]];
@@ -146,16 +189,18 @@ export function makeCentralSolver(db: CentralData) {
     mode,
     closed,
     avoidSills = false,
+    measured = false,
   }: CentralRequest): CentralResponse {
     if (
       !["walk", "nosteps", "strict"].includes(mode) ||
       typeof avoidSills !== "boolean" ||
+      typeof measured !== "boolean" ||
       !Array.isArray(closed) ||
       !closed.every((c) => typeof c === "string")
     )
       return { error: "Choose a supported walking preference." };
-    const a = indices.get(from),
-      b = indices.get(to);
+    const a = indices.get(atlasTarget(from)),
+      b = indices.get(atlasTarget(to));
     if (a == null || b == null)
       return { error: "Select two places with mapped campus stops." };
     const p = db.places[a],
@@ -177,11 +222,37 @@ export function makeCentralSolver(db: CentralData) {
             "This hallway approach requires permission. No public arrival is available.",
         };
     }
-    if ([p, q].some((p) => p.n === "04-445"))
-      return { error: "This location is marked non-walkable." };
+    for (const [name, stop] of [
+      [from, p],
+      [to, q],
+    ] as const) {
+      if (name === rotundaWalkway.key) {
+        if (
+          stop.key !== rotundaWalkway.atlasKey ||
+          stop.n !== "04-445" ||
+          stop.status !== "Direct" ||
+          stop.d.length !== 1 ||
+          stop.d[0] !== rotundaWalkway.station ||
+          level(stop.d[0])[0] !== 402_367
+        )
+          return {
+            error: "This walkway has changed. Check the current Floor 4 map.",
+          };
+      } else if (stop.n === "04-445" || name === rotundaWalkway.atlasKey)
+        return {
+          error:
+            "This location is marked non-walkable. Choose 04-445 walkway for the Rotunda hall.",
+        };
+    }
     if (p.d.length === 0 || q.d.length === 0)
       return { error: noPath(p.d.length === 0 ? p : q)! };
-    const trip = planner.journey(a, b, { mode, closed, avoidSills });
+    const useMeasured = measured && mode === "walk";
+    const trip = planner.journey(a, b, {
+      mode,
+      closed,
+      avoidSills,
+      measured: useMeasured,
+    });
     if (!trip) {
       let reason = "No supported walking connection joins these stops.";
       if (closed.length > 0)
@@ -194,7 +265,7 @@ export function makeCentralSolver(db: CentralData) {
       if (
         avoidSills &&
         mode !== "strict" &&
-        planner.journey(a, b, { mode, closed })
+        planner.journey(a, b, { mode, closed, measured: useMeasured })
       )
         reason =
           "No route avoids every measured raised threshold for this trip.";
@@ -202,6 +273,8 @@ export function makeCentralSolver(db: CentralData) {
     }
     if (
       trip.options.length > 0 ||
+      (!useMeasured && trip.js.some((j) => segments[j].checked)) ||
+      trip.measured.some((i) => !flights.has(i)) ||
       trip.access.length > 0 ||
       trip.vs.length !== trip.js.length + 1
     )
@@ -211,6 +284,10 @@ export function makeCentralSolver(db: CentralData) {
     const ids = trip.vs.map((v) => "central:" + v);
     const changes: CentralLeg[] = [];
     const warnings = new Set<string>();
+    if ([from, to].includes(rotundaWalkway.key))
+      warnings.add(
+        "04-445 is a landmark on the Floor 4 Rotunda walkway. Stay beside the floor opening.",
+      );
     for (const endpoint of [p, q]) {
       if (endpoint.hallNotice) warnings.add(endpoint.hallNotice);
       if (endpoint.n === "10-1513")
@@ -297,11 +374,11 @@ export function makeCentralSolver(db: CentralData) {
       levelId: level(u)[0],
       building: db.buildings[u] || (i === 0 ? p.b : q.b),
       surfaceId: "campus-plane:" + db.v[u][2],
-      roomKey: (i === 0 && p.key) || (i === ids.length - 1 && q.key) || "",
+      roomKey: (i === 0 && from) || (i === ids.length - 1 && to) || "",
       kind: "junction",
     }));
     const edges: IndoorEdge[] = trip.js.map((j, i) => {
-      const e = db.e[j],
+      const e = segments[j],
         h = e.change == null ? null : db.t[e.change];
       const reverse = e.a !== trip.vs[i];
       const pts: Point[] = [
@@ -317,7 +394,7 @@ export function makeCentralSolver(db: CentralData) {
           throw new Error("Unrecognized height change.");
         changes.push({
           name: h.name,
-          id: h.id,
+          id: h.nativeId ?? h.id,
           kind: h.k,
           rise: reverse ? -h.up : h.up,
           steps: h.steps,
@@ -348,6 +425,12 @@ export function makeCentralSolver(db: CentralData) {
               ". Check the slope, clear width and landings on site.",
           );
         }
+        if (h.checked)
+          warnings.add(
+            "Measured stairs · " +
+              h.name +
+              ". Confirm public access, door operation and both landings before using this flight.",
+          );
         if (h.id === "1620957")
           warnings.add(
             "Check both landings on the six curved steps into Building 08. The ramp is beside the stairs.",
@@ -362,7 +445,9 @@ export function makeCentralSolver(db: CentralData) {
           );
       }
       const nativeId =
-        h && /^\d+$/.test(h.id) ? Number(h.id) : (e.door ?? e.gateEnd);
+        h && /^\d+$/.test(h.nativeId ?? h.id)
+          ? Number(h.nativeId ?? h.id)
+          : (e.door ?? e.gateEnd);
       return {
         id: "central-edge:" + e.sourceIndex,
         kind: e.k === "sill" ? "door" : e.k,
@@ -372,7 +457,7 @@ export function makeCentralSolver(db: CentralData) {
         lengthMetres: e.m,
         roomKeys: [],
         ...(nativeId ? { nativeElementId: nativeId } : {}),
-        ...(h ? { connectorId: h.id } : {}),
+        ...(h ? { connectorId: h.nativeId ?? h.id } : {}),
         accessible:
           e.k === "stairs" || e.k === "local-steps" || e.k === "sill"
             ? "no"
