@@ -281,6 +281,7 @@ test("only the two public approach keys can be visitor endpoints", () => {
     );
   }
   for (const key of [
+    "approach:04-443:inside",
     "approach:04-127:room",
     "approach:04-128:hall",
     "approach:04-420:hall:staff",

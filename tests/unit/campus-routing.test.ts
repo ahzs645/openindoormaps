@@ -1381,3 +1381,23 @@ test("the washroom entrance is only a nearby reference for 07-220", () => {
   assert.match(hint!.text, /outside 07-225.*does not reach 07-220/i);
   assert.ok(!centralEndpoint(original));
 });
+
+test("storage 04-443 and its internal service door stay separate in the public view", () => {
+  assert.equal(place("04-443").status, "Direct");
+  assert.deepEqual(place("04-443").d, [4651]);
+  for (const name of ["04-443 inside", "04-443A"]) {
+    assert.equal(place(name).status, "Local");
+    assert.deepEqual(place(name).d, []);
+    assert.equal(
+      centralEndpoint({ key: key(name), walkable: true, access: "public" }),
+      false,
+    );
+    for (const mode of ["walk", "nosteps", "strict"] as const) {
+      refusal("04-443", name, mode);
+      refusal(name, "04-443", mode);
+      refusal("04-443 inside", "04-443A", mode);
+      refusal("04-443A", "04-443 inside", mode);
+    }
+  }
+  assert.ok(!db.e.some((e) => e.door === 2_131_378));
+});

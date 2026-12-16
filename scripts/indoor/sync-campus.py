@@ -164,7 +164,16 @@ def build_option(graph,viewer,sourcefile,checks,project):
     }
     restricted={'approach:04-'+suffix+':hall' for suffix in ('109','118','121')}
     hall_keys={k for k in bykey if k.startswith(('approach:','landing:07-239:'))}
-    check(hall_keys==set(hall_specs)|restricted,'Review changed hall stops')
+    interior='approach:04-443:inside'
+    check(hall_keys==set(hall_specs)|restricted|{interior},'Review changed hall stops')
+    inside=bykey[interior]
+    check(inside['n']=='04-443 inside' and inside['kind']=='Interior stop'
+          and inside['status']=='Local' and not inside['d'] and inside['r']==[3831]
+          and inside['p']==inside['textPlane']=='4' and g['v'][3831][2]=='4'
+          and interior not in anchored and interior not in direct,
+          'The internal service side must be separate from the corridor reference')
+    check(not any(e.get('door')==2131378 for e in clean),
+          'The internal service door cannot be offered to visitors')
     for key in restricted:
         row=bykey[key]
         check(row['status']=='Permission' and not row['d'] and key not in anchored,
@@ -232,7 +241,7 @@ def build_option(graph,viewer,sourcefile,checks,project):
             row['hallNotice']=bykey[row['key']]['note']
     transfers=[select(h,'k id name steps up uncertain width maxGrade gap') if allowed(h) and h.get('service')=='Campus through' else {} for h in g['t']]
     data=dict(source=source,graph=sha(src),v=g['v'],e=clean,t=transfers,reference=g['reference'],places=places,levels=levels,buildings=[names.get(i,'') for i in range(len(g['v']))])
-    check(len(shifts)==52 and len(places)==1866 and len({p['key']for p in places})==len(places),'Review revised input')
+    check(len(shifts)==52 and len(places)==1867 and len({p['key']for p in places})==len(places),'Review revised input')
     dump(output/'network.json',data)
     dump(output/'stops.json',[p['key'] for p in places if p['d'] and p['n']!='04-445'])
     # A bundled example is a pair of existing ordinary destinations.
