@@ -125,19 +125,32 @@ export function createCampusView(
       for (const [n, x, y, z] of current.labels) {
         const point: Point = [x / 1000, y / 1000, z / 1000];
         const [a, b] = project(point);
-        if (
-          a < 15 ||
-          a > w - 15 ||
-          b < 8 ||
-          b > h - 8 ||
-          hits.some(
-            (t) =>
-              Math.abs(t.x - a) < (shown ? 68 : 92) && Math.abs(t.y - b) < 23,
-          )
-        )
-          continue;
-        drawText(shown ? n : "Building " + n, a, b, !shown);
-        hits.push({ x: a, y: b, text: n, point });
+        if (a < 15 || a > w - 15 || b < 8 || b > h - 8) continue;
+        // At phone scale two neighbouring buildings can project onto the
+        // same row. Move a callout by at most one row and keep its real
+        // anchor for zoom. Room labels must stay inside their own shapes.
+        const left = shown ? a : Math.max(46, Math.min(w - 46, a));
+        const row = (shown ? [b] : [b, b - 29, b + 29]).find(
+          (v) =>
+            v >= 8 &&
+            v <= h - 8 &&
+            !hits.some(
+              (t) =>
+                Math.abs(t.x - left) < (shown ? 68 : 92) &&
+                Math.abs(t.y - v) < (shown ? 23 : 28),
+            ),
+        );
+        if (row === undefined) continue;
+        if (row !== b) {
+          ctx.beginPath();
+          ctx.moveTo(a, b);
+          ctx.lineTo(left, row);
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = "#496574";
+          ctx.stroke();
+        }
+        drawText(shown ? n : "Building " + n, left, row, !shown);
+        hits.push({ x: left, y: row, text: n, point });
       }
     }
     if (journey && shown) {

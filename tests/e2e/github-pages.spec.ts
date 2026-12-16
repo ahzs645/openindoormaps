@@ -41,6 +41,7 @@ for (const mobile of [false, true]) {
     const overlay = drawing.locator('[data-layer="trip"]');
     await expect(overlay).toHaveCount(1);
     const mounted = await drawing.elementHandle();
+    if (!mounted) throw new Error("Campus floor SVG failed to mount");
     // Hidden marker leaders can retain line coordinates from the initial fit.
     const renderedRoute = () =>
       overlay.evaluate((element) => {
@@ -268,4 +269,54 @@ test("Simple 2D switches between the detailed atlas and the coloured floor witho
   await expect(page).toHaveURL(
     /#\/projects\/campus\?profile=walk&from=.+&to=.+/,
   );
+});
+
+test("Neighbouring buildings stay selectable on a phone campus overview", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const proto = CanvasRenderingContext2D.prototype;
+    const draw = proto.fillText;
+    const clear = proto.clearRect;
+    const labels = new Map<string, [number, number]>();
+    Object.assign(globalThis, { campusLabels: labels });
+    proto.clearRect = function (...args) {
+      if (this.canvas.closest(".scene-viewport")) labels.clear();
+      clear.apply(this, args);
+    };
+    proto.fillText = function (text, x, y, ...args) {
+      if (this.canvas.closest(".scene-viewport")) labels.set(text, [x, y]);
+      draw.call(this, text, x, y, ...args);
+    };
+  });
+  const labels = () =>
+    page.evaluate(() =>
+      Object.fromEntries(
+        (
+          globalThis as typeof globalThis & {
+            campusLabels: Map<string, [number, number]>;
+          }
+        ).campusLabels,
+      ),
+    );
+  await page.goto(base + "#/projects/campus/3d");
+  const view = page.locator(".scene-viewport");
+  await expect(view).toHaveAttribute("data-status", "ready", {
+    timeout: 30_000,
+  });
+  for (const id of ["09", "10"]) {
+    await expect(view).toHaveAttribute("data-layer", "outline");
+    const positions = await labels();
+    expect(Object.keys(positions)).toHaveLength(8);
+    const [x, y] = positions["Building " + id];
+    await view.locator("canvas[aria-label]").click({ position: { x, y } });
+    await expect(view).toHaveAttribute("data-layer", "interior");
+    await expect
+      .poll(async () =>
+        Object.keys(await labels()).some((n) => n.startsWith(id + "-")),
+      )
+      .toBe(true);
+    await page.getByRole("button", { name: "Fit campus" }).click();
+  }
 });
