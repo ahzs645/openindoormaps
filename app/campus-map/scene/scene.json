@@ -1,13 +1,10 @@
 {
   "colors": {
     "retail": "#eab9d4",
-    "dining": "#f7cea0",
-    "learning": "#b7d9ee",
-    "shared": "#b8dfd2",
-    "entrance": "#d5ebe5"
+    "dining": "#f7cea0"
   },
   "graph": "f68e372aef813427e9cad54ee3e76de118e1bb8a700eb67be4956baaaa156286",
-  "outline": "e13a670a9254091ca8c1df87bc1f63c0baf935a95778298e6ea1edb6360821a3",
+  "outline": "963f670ffe8f252909be638e09fb96d078785a5850b319ea1baf15476fe6280c",
   "duplicateTargets": [
     {
       "floor": "1",
@@ -25,29 +22,46 @@
       "key": "landing:ramp:1622190:upper"
     }
   ],
+  "markers": [
+    {
+      "floor": "1",
+      "number": "07-301",
+      "kind": "dining"
+    },
+    {
+      "floor": "1",
+      "number": "07-240",
+      "kind": "retail"
+    },
+    {
+      "floor": "1",
+      "number": "07-312",
+      "kind": "dining"
+    }
+  ],
   "floors": {
     "1": {
-      "hash": "23334e789e43a7fa98a55d8a94b076375a002d3206d519e1f8149df68ff7b060",
+      "hash": "67a684bf15c02648f91bc64efb403b45fb20ceeeb965460722703a42fdc93960",
       "datum": -3.2808398950131235,
       "steps": true
     },
     "2": {
-      "hash": "1eda1ab4518934530ebabddc71d3a5ed6186d04b01b15fa726f7cdb8dead9301",
+      "hash": "9527d8fdc138e2e5c37f1ecd24f3aebf96b8186b05f1bd8f80eabcdb21001724",
       "datum": 14.435695538057743,
       "steps": false
     },
     "3": {
-      "hash": "bcef6951e8028dcccd2ccf2f46ebc42c24b9eba8638001bd16103bd28f2484af",
+      "hash": "3371794da5396c3a1e5dbf71aa042a14c4e0aa46126aa3d6ddca00fad8f20510",
       "datum": 24.278215223097114,
       "steps": false
     },
     "4": {
-      "hash": "ce35241ce585b4567808807216d3b71db2d83c6eea8d34bdfba80ff78926cef5",
+      "hash": "6c6cec3d549e4f1cb9d1f6f8a8bc8582b876e66593652511e0a62a80b205b590",
       "datum": 34.120734908136484,
       "steps": false
     },
     "B": {
-      "hash": "f82d03822c60f8b6f281136780e5167823414271aca3ec574ae673dce763cd68",
+      "hash": "96b6d64bf50074f9c6f41ddbf73ed8dcbb1ccb7c8803aa3b14fbeeb356dee97a",
       "datum": -7.217847769028872,
       "steps": false
     }

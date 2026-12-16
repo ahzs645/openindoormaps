@@ -432,15 +432,17 @@ export default function CampusScenePage() {
             </div>
           </div>
           <details className="scene-key">
-            <summary>Open areas</summary>
+            <summary>Map key</summary>
             <div>
               {Object.entries(scene.colors).map(([name, color]) => (
                 <div key={name}>
                   <i style={{ background: color }} />
-                  {name}
+                  {name} label
                 </div>
               ))}
-              <p>Floor colours show use. Check access on site.</p>
+              <p>
+                Numbers on shared pathways mark locations. Check access on site.
+              </p>
             </div>
           </details>
           {state === "failed" || state === "unavailable" ? (

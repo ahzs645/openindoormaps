@@ -11,6 +11,13 @@ const urls = import.meta.glob<string>("./scene/*.bin", {
   import: "default",
   eager: true,
 });
+// Colours identify a few destination labels only, never the floor below.
+const labelColors = new Map(
+  info.markers.map(({ floor, number, kind }) => [
+    floor + "/" + number,
+    info.colors[kind as keyof typeof info.colors],
+  ]),
+);
 type Level = CampusFloor | "campus";
 type State = "outline" | "loading" | "ready" | "failed" | "unavailable";
 type Point = [number, number, number];
@@ -102,7 +109,9 @@ export function createCampusView(
   function drawText(text: string, x: number, y: number, major: boolean) {
     ctx.font = major ? "600 12px system-ui" : "600 11px system-ui";
     const width = ctx.measureText(text).width + 14;
-    ctx.fillStyle = major ? "rgba(255,255,255,.94)" : "rgba(255,255,255,.82)";
+    ctx.fillStyle = major
+      ? "rgba(255,255,255,.94)"
+      : (labelColors.get(level + "/" + text) ?? "rgba(255,255,255,.82)");
     ctx.beginPath();
     ctx.roundRect(x - width / 2, y - 10, width, 20, 6);
     ctx.fill();
@@ -128,7 +137,7 @@ export function createCampusView(
         if (a < 15 || a > w - 15 || b < 8 || b > h - 8) continue;
         // At phone scale two neighbouring buildings can project onto the
         // same row. Move a callout by at most one row and keep its real
-        // anchor for zoom. Room labels must stay inside their own shapes.
+        // anchor for zoom. Place numbers keep their floor anchors.
         const left = shown ? a : Math.max(46, Math.min(w - 46, a));
         const row = (shown ? [b] : [b, b - 29, b + 29]).find(
           (v) =>

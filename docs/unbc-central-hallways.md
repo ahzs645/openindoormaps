@@ -39,25 +39,52 @@ Choose **Simple 2D** from the atlas or the 3D map, or open
 as 3D with an overhead camera. **2D map** retains the original detailed SVG
 atlas. A trip stays active while switching between Simple 2D and 3D.
 
-**Open areas** explains the colours. The exporter uses room use to identify
-retail, dining, learning, shared and entrance spaces. It intersects each
-eligible record's drawing with its own level's stair-cut floor region. Where
-a region covers multiple places, each painted area takes only its own portion.
-Earlier patches and real holes are excluded. Neutral floor and coloured tiles
-share a height without covering each other. Public destinations with repeated
-numbers retain the identity of the stop used for that patch.
+**Map key** explains the retail and dining number labels. A number can
+identify a point in a shared walking space. The bookstore, dining hall and
+food pickup retain their own numbers. Shutter selection proposals remain
+separate from walls, doors, opening hours and access permissions.
 
-These colours are approximate display aids. A named space can be open to the
-hall. An analytical shutter proposal belongs in Native areas, separate from
-physical doors, access restrictions and the central routes. Do not infer a
-closed room or operating hours from a colour. Missing or unsupported geometry
-should be investigated in Room review.
+The simplified drawing uses the prepared native floor faces, their holes,
+room blocks and wall geometry. Use the same `isDisplayPassage` decision as
+the visitor. A reviewed hallway or atrium takes priority over names such
+as Lounge, Coffee or Computer Lab. A mixed face can have a non-circulation
+primary owner. Check all eligible members before choosing the floor colour.
+Never use a place name or a reference contour to paint or subdivide a floor.
+Intersect each reference with the supporting native face only to place a
+number. Keep restricted areas, stairs and recessed theatres separate.
 
-At campus scale the exporter works from the roof down. At each height it
-keeps the footprint required to support higher tiers, removes hidden roof
-surfaces and extrudes the perimeter only to the next lower height. One
-facade colour is used throughout. This keeps setbacks and through-courtyards
-while avoiding overlapping walls.
+A numbered approach without a region of its own can share a generated
+landing's label position only with a matching level, arrival identity and
+overlapping reference. For example, 04-123 and 04-126 refer to different
+ramp landings. Repeated numbers keep separate directory entries. In the
+Agora the single 07-203 map label selects Plaza Street.
+
+At campus scale, each exposed 3.5 m band retains its source colour and
+darker side shading. The exporter works from the roof down. Each band
+extends only to the next level, retaining setbacks and courtyards. The
+heights are illustrative.
+
+### Checks before publication
+
+`npm run build:pages` runs `npm run test:campus-drawings` first. Both the
+pull request workflow and Pages deployment use this build command. The
+checks read the actual exported buffers, including all five floor drawings
+and the campus outline. They verify the following properties.
+
+- Each storey has its original roof and side colours, with no duplicate
+  side triangles or walls spanning more than one band.
+- The 292 distinct numbered pathways and 11 other reviewed open spaces
+  have a label at the floor elevation with neutral walking space below it.
+- Each floor retains the native drawing geometry of commit `668b14c`.
+  The test hashes expanded triangle coordinates in millimetres after
+  sorting triangles, independent of draw order and vertex sharing.
+
+The approved numbers and geometry digests live in
+`tests/fixtures/campus-pathways.json`. Keep them independent of the exporter.
+When a source revision intentionally changes a floor, review that floor's
+native walls, openings, open paths and labels in both Simple 2D and 3D,
+document the decision, and update only the affected expectations. A new
+asset checksum alone does not verify a visual change.
 
 ### Refresh the public drawings
 
@@ -68,9 +95,8 @@ and the compact index digest. Keep that directory outside the Pages build.
 ```sh
 node --max-old-space-size=6200 --import tsx scripts/indoor/export-campus-scene.mjs \
   "$ROOT/data" "$FLOOR_SHA" app/campus-map/scene
-node --import tsx --test tests/unit/campus-scene.test.ts tests/unit/campus-drawing.test.ts
 npm run build:pages
-npm run test:pages -- --grep 'public 3D map|Simple 2D'
+npm run test:pages -- --grep 'public 3D map|Simple 2D|Neighbouring buildings'
 ```
 
 Review the six drawing files, the public stop list and the drawing manifest

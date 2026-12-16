@@ -253,9 +253,9 @@ test("Simple 2D switches between the detailed atlas and the coloured floor witho
     timeout: 30_000,
   });
   await expect(page.getByRole("button", { name: "Tilt up" })).toHaveCount(0);
-  await page.getByText("Open areas", { exact: true }).click();
-  await expect(page.locator(".scene-key")).toContainText("shared");
-  await page.getByText("Open areas", { exact: true }).click();
+  await page.getByText("Map key", { exact: true }).click();
+  await expect(page.locator(".scene-key")).toContainText("shared pathways");
+  await page.getByText("Map key", { exact: true }).click();
   await page.getByRole("button", { name: "Directions", exact: true }).click();
   await page.getByRole("button", { name: "Try 08-155 to 10-1060" }).click();
   await page.getByRole("button", { name: "Get directions" }).click();

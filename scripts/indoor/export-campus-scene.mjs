@@ -9,14 +9,15 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Color } from "three";
-import clip from "polygon-clipping";
 import {
-  clippedZone,
-  displayZone,
+  referencePoint,
+  isPathway,
+  landingReferences,
+  markerKind,
   drawingPoint,
   exposedTiers,
   triangles,
-  zoneColors,
+  markerColors,
 } from "./campus-drawing.ts";
 import maplibre from "maplibre-gl";
 import {
@@ -92,93 +93,77 @@ function parts(geometry) {
   );
 }
 
-// The visitor may label an entire shared face with just one member. Give
-// eligible open destinations their own *flat* colour and number. Intersect
-// with the actual, stair-cut floor. Never expose the original rings or names.
-function paintZones(paint, areas, records, raised, floorId) {
-  const members = new Map(records.map((r) => [r.key, r]));
-  const placed = new Set();
-  const counts = {};
-  const split = new Set();
-  for (const f of areas.features) {
-    const p = f.properties;
+// Keep walls, openings, top faces and perimeter order from the native drawing.
+// A record has only two roles here: identify a passage and locate a number.
+function preparePathways(areas, records, raised) {
+  const eligible = records.filter(
+    (r) =>
+      directory.has(r.key) && r.walkable && !r.stair && r.access !== "staff",
+  );
+  const members = new Map(eligible.map((r) => [r.key, r]));
+  for (const r of eligible) {
+    if (isPathway(r))
+      assert(
+        !raised.has(r.key),
+        "A pathway was exported as a room: " + r.number,
+      );
+  }
+  const landingLabels = landingReferences(
+    eligible,
+    new Set(areas.features.flatMap((f) => f.properties.roomKeys ?? [])),
+  );
+  const references = new Map();
+  const features = areas.features.map((feature) => {
+    const p = feature.properties;
     if (
       !p.roomKeys?.length ||
       p.restricted ||
       p.access === "staff" ||
       p.nativeFloor ||
       Number.isFinite(p.recessTop) ||
-      p.boundaryReviewRequired ||
       !Number.isFinite(p.floorTop)
     )
-      continue;
+      return feature;
     let face;
-    const occupied = [];
-    for (const key of p.roomKeys) {
+    let passage = false;
+    const owners = p.roomKeys.flatMap((key) => {
       const r = members.get(key);
+      return r && r.levelId === p.levelId ? [r, ...landingLabels(r)] : [];
+    });
+    for (const r of owners) {
+      const key = r.key;
+      const path = isPathway(r);
+      if (path) passage = true;
       if (
-        !r ||
-        r.levelId !== p.levelId ||
-        !directory.has(key) ||
-        r.access === "staff" ||
-        !r.walkable ||
-        r.stair ||
+        !r.number ||
         !r.ringsFeet?.length ||
         raised.has(key) ||
-        placed.has(key)
+        (!path && p.boundaryReviewRequired)
       )
         continue;
-      const kind = displayZone(r.name);
-      if (!kind) continue;
-      face ??= parts(f.geometry);
+      const number = directory.get(key);
+      // Prefer the named destination when a second unnamed reference
+      // shares the same directory number on this floor.
+      const previous = references.get(number);
+      if (previous && !previous.unnamed) continue;
+      face ??= parts(feature.geometry);
       const hint = r.ringsFeet.map((ring) =>
         ring.map((pt) => drawingPoint(model(pt))),
       );
-      const zone = clippedZone(face, hint, occupied);
-      if (!zone) continue;
-      occupied.push(hint);
-      const top = p.floorTop;
-      triangles(zone.pieces, ([x, y]) =>
-        paint.vertex(x / 1000, y / 1000, top, zoneColors[kind]),
-      );
-      const [x, y] = zone.point;
-      paint.labels.push([
-        directory.get(key),
-        Math.round(x),
-        round(top),
-        -Math.round(y),
-      ]);
-      placed.add(key);
-      counts[kind] = (counts[kind] ?? 0) + 1;
+      const point = referencePoint(face, hint);
+      if (!point) continue;
+      references.set(number, {
+        key,
+        point,
+        height: p.floorTop,
+        kind: markerKind(r),
+        unnamed: !r.name || r.name === "Unnamed area",
+      });
     }
-    if (occupied.length > 0) {
-      // Replace the original top with disjoint tiles at exactly the same
-      // elevation. Drawing a second coloured plane causes stripes on tilt.
-      const neutral = precisionSurfaceColor(
-        p,
-        "floor",
-        "",
-        1,
-        false,
-        true,
-      ).getHex();
-      triangles(clip.difference(face, ...occupied), ([x, y]) =>
-        paint.vertex(x / 1000, y / 1000, p.floorTop, neutral),
-      );
-      split.add(f);
-    }
-  }
-  console.log("Flat display areas", floorId, counts);
-  // Preserve feature order for the matching perimeter array.
-  const rest = {
-    ...areas,
-    features: areas.features.map((f) =>
-      split.has(f)
-        ? { ...f, geometry: { type: "MultiPolygon", coordinates: [] } }
-        : f,
-    ),
-  };
-  return { placed, rest };
+    if (!passage || p.circulation) return feature;
+    return { ...feature, properties: { ...p, circulation: true } };
+  });
+  return { references, surfaces: { ...areas, features } };
 }
 
 class Paint {
@@ -314,7 +299,7 @@ const choices = places.map((p) => {
 writeFileSync(path.join(output, "places.json"), JSON.stringify(choices) + "\n");
 const info = {
   colors: Object.fromEntries(
-    Object.entries(zoneColors).map(([k, v]) => [
+    Object.entries(markerColors).map(([k, v]) => [
       k,
       "#" + v.toString(16).padStart(6, "0"),
     ]),
@@ -322,6 +307,7 @@ const info = {
   graph: graph.graph,
   outline: "",
   duplicateTargets: [],
+  markers: [],
   floors: {},
   transform: [model([0, 0]), model([1, 0]), model([0, 1])],
 };
@@ -354,14 +340,12 @@ for (const scope of manifest.scopes) {
       (f) => f.properties.key,
     ),
   );
-  const { placed: zones, rest } = paintZones(
-    paint,
+  const { references, surfaces } = preparePathways(
     d.areas,
     display.records,
     raised,
-    id,
   );
-  paint.surfaces(rest, "floor", d.drops.length ? d.areaEdges : undefined);
+  paint.surfaces(surfaces, "floor", d.drops.length ? d.areaEdges : undefined);
   paint.prism(
     display.doorFootprints.features.filter(
       (f) =>
@@ -413,7 +397,7 @@ for (const scope of manifest.scopes) {
     ]),
   );
   // A campus number may have two stops on the same level. Keep a tap
-  // bound to the public place that actually supplied the rendered patch.
+  // bound to the public place that actually supplied the displayed number.
   const seen = new Set();
   const remember = (key) => {
     const number = directory.get(key);
@@ -421,7 +405,17 @@ for (const scope of manifest.scopes) {
     if (duplicates.has(number))
       info.duplicateTargets.push({ floor: id, number, key });
   };
-  for (const k of zones) remember(k);
+  for (const [number, ref] of references) {
+    remember(ref.key);
+    const [x, y] = ref.point;
+    paint.labels.push([
+      number,
+      Math.round(x),
+      round(ref.height),
+      -Math.round(y),
+    ]);
+    if (ref.kind) info.markers.push({ floor: id, number, kind: ref.kind });
+  }
   for (const f of display.labels.features) {
     const p = f.properties;
     const number = directory.get(p.key);
@@ -448,18 +442,29 @@ const outer = new Paint();
 const storeys = exposedTiers(
   outline.features.map((f) => ({
     height: f.properties.height,
+    color: f.properties.color,
     parts: parts(f.geometry),
   })),
 );
-for (const { base, height, outline: body, roofs } of storeys) {
-  triangles(roofs, ([x, y]) =>
-    outer.vertex(x / 1000, y / 1000, height, 0xb3cbd6),
-  );
+for (const { base, height, outline: body, roofs, color } of storeys) {
+  // Keep the silhouette's storey tint on both its exposed terraces and its
+  // own vertical band. Adjacent bands meet only at their shared edge.
+  assert.match(color, /^#[\da-f]{6}$/i);
+  const tint = new Color(color);
+  const top = tint.getHex();
+  const side = tint.multiplyScalar(0.68).getHex();
+  triangles(roofs, ([x, y]) => outer.vertex(x / 1000, y / 1000, height, top));
   for (const poly of body)
     for (const ring of poly) {
       for (let i = 1; i < ring.length; i++) {
         const a = ring[i - 1],
           b = ring[i];
+        // Clipping can split an edge below the drawing's millimetre precision.
+        if (
+          Math.round(a[0]) === Math.round(b[0]) &&
+          Math.round(a[1]) === Math.round(b[1])
+        )
+          continue;
         for (const [p, z] of [
           [a, base],
           [b, base],
@@ -468,7 +473,7 @@ for (const { base, height, outline: body, roofs } of storeys) {
           [b, height],
           [a, height],
         ]) {
-          outer.vertex(p[0] / 1000, p[1] / 1000, z, 0x90aab8);
+          outer.vertex(p[0] / 1000, p[1] / 1000, z, side);
         }
       }
     }

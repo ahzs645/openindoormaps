@@ -4,6 +4,8 @@ import clip, {
   type Pair,
 } from "polygon-clipping";
 import { ShapeUtils, Vector2 } from "three";
+import type { IndoorRecord } from "../../app/indoor-project/contract";
+import { isDisplayPassage } from "../../app/indoor-project/display-passages";
 import { interiorLabelPoint } from "../../app/indoor-project/interior-label-point";
 
 // Export coordinates are local to the map in millimetres. Do the planar
@@ -12,7 +14,7 @@ export function drawingPoint([x, y]: number[]): Pair {
   return [Math.round(x * 1000), Math.round(y * 1000)];
 }
 
-type Tier = { height: number; parts: MultiPolygon };
+type Tier = { height: number; parts: MultiPolygon; color?: string };
 /**
  * A solid overview occupies the union of everything above each elevation.
  * Draw only the exposed terraces and their outer sides. Never extrude each
@@ -21,7 +23,7 @@ type Tier = { height: number; parts: MultiPolygon };
 export function exposedTiers(tiers: Tier[]) {
   const sorted = [...tiers].sort((a, b) => b.height - a.height);
   let above: MultiPolygon = [];
-  return sorted.map(({ height, parts }, i) => {
+  return sorted.map(({ height, parts, color }, i) => {
     const base = sorted[i + 1]?.height ?? 0;
     if (!(height > base))
       throw new Error("Expected distinct positive storey heights");
@@ -29,38 +31,66 @@ export function exposedTiers(tiers: Tier[]) {
     const roofs =
       above.length === 0 ? outline : clip.difference(outline, above);
     above = outline;
-    return { base, height, outline, roofs };
+    return { base, height, outline, roofs, color };
   });
 }
 
-export const zoneColors = {
-  retail: 0xea_b9_d4,
-  dining: 0xf7_ce_a0,
-  learning: 0xb7_d9_ee,
-  shared: 0xb8_df_d2,
-  entrance: 0xd5_eb_e5,
-};
-export function displayZone(name: string): keyof typeof zoneColors | undefined {
-  if (/\b(bookstore|book shop|retail)\b/i.test(name)) return "retail";
+// Member records carry reviewed use. A shared native region can have a
+// non-circulation primary owner even when part of it is a walking route.
+export function isPathway(record: IndoorRecord) {
+  return (
+    record.walkable &&
+    !record.stair &&
+    record.access !== "staff" &&
+    isDisplayPassage(record)
+  );
+}
+
+// A numbered corridor may refer to the arrival of a generated ramp landing
+// rather than own a floor region. Only an exact level and arrival match can
+// supply a fallback label. No proximity matching or new portal is implied.
+export function landingReferences(records: IndoorRecord[], owned: Set<string>) {
+  const byArrival = new Map<string, IndoorRecord[]>();
+  for (const r of records) {
+    if (!r.number || !r.arrivalNodeId || owned.has(r.key) || !isPathway(r))
+      continue;
+    const list = byArrival.get(r.arrivalNodeId) ?? [];
+    list.push(r);
+    byArrival.set(r.arrivalNodeId, list);
+  }
+  return (owner: IndoorRecord) => {
+    if (
+      !owner.arrivalNodeId ||
+      owner.properties.generatedLanding !== true ||
+      !isPathway(owner)
+    )
+      return [];
+    return (byArrival.get(owner.arrivalNodeId) ?? []).filter(
+      (r) => r.levelId === owner.levelId,
+    );
+  };
+}
+
+export const markerColors = { retail: 0xea_b9_d4, dining: 0xf7_ce_a0 };
+
+// These names can only style the label. They never create a surface.
+export function markerKind(
+  record: IndoorRecord,
+): keyof typeof markerColors | undefined {
   if (
-    /\b(dining hall|food pick ?up|cafeteria|cafe|coffee|grab[ '’]n[ '’]go)\b/i.test(
-      name.normalize("NFD").replaceAll(/\p{M}/gu, ""),
+    isPathway(record) ||
+    !record.walkable ||
+    record.stair ||
+    record.access === "staff"
+  )
+    return;
+  if (/\b(bookstore|book shop|retail)\b/i.test(record.name)) return "retail";
+  if (
+    /\b(dining hall|food pick ?up|cafeteria|cafe|coffee shop)\b/i.test(
+      record.name.normalize("NFD").replaceAll(/\p{M}/gu, ""),
     )
   )
     return "dining";
-  if (
-    /\b(library|study (area|space|carrels)|reading lounge|general collections|stack area|computer lab|gallery|service point)\b/i.test(
-      name,
-    )
-  )
-    return "learning";
-  if (
-    /\b(lounge|commons|common area|lobby|atrium|rotunda|reception|waiting|open area|chance meeting|multi purpose hall|agora|plaza street)\b/i.test(
-      name,
-    )
-  )
-    return "shared";
-  if (/^vestibule$/i.test(name.trim())) return "entrance";
   return;
 }
 
@@ -75,22 +105,14 @@ const area = (p: Polygon) =>
     return sum + ((i === 0 ? 1 : -1) * Math.abs(twice)) / 2;
   }, 0);
 
-// A reviewed name can colour its own part of a shared face. Never give
-// the entire region one member's colour, or turn a hint into a solid.
-// All cuts, including stair openings, must survive the clipping operation.
-export function clippedZone(
-  face: MultiPolygon,
-  hint: Polygon,
-  occupied: MultiPolygon,
-) {
-  const free =
-    occupied.length === 0 ? [hint] : clip.difference(hint, ...occupied);
-  let pieces = clip.intersection(face, free);
-  pieces = pieces.filter((p) => area(p) > 0).sort((a, b) => area(b) - area(a));
-  if (pieces.length === 0) return;
-  const point = interiorLabelPoint(pieces[0]);
-  if (!point) return;
-  return { pieces, point };
+// A reference contour locates a number within the existing floor, clear of
+// holes and stairs. Return only a point so callers cannot paint the contour.
+export function referencePoint(face: MultiPolygon, hint: Polygon) {
+  const [largest] = clip
+    .intersection(face, hint)
+    .filter((p) => area(p) > 0)
+    .sort((a, b) => area(b) - area(a));
+  return largest && interiorLabelPoint(largest);
 }
 
 export function triangles(parts: MultiPolygon, emit: (p: Pair) => void) {
