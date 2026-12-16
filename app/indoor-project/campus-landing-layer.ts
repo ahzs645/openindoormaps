@@ -101,7 +101,7 @@ export function landingCaption(label: string, name?: unknown) {
 export function briefLandingCaption(label: string) {
   const match = /^(.+) · (Up|Down) (\d+(?:\.\d+)?) m$/.exec(label);
   if (!match) return;
-  return match[1] + (match[2] === "Up" ? " ↑" : " ↓") + match[3] + "\u202fm";
+  return match[1] + (match[2] === "Up" ? " ↑" : " ↓") + match[3] + "\u202Fm";
 }
 
 /** Two runs of a repeated stair assembly can share the same source ID and

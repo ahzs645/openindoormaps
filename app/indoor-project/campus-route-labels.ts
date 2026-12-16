@@ -83,7 +83,7 @@ export function watchCampusRouteLabels(
   map: MapLibreMap,
   lines: FeatureCollection,
 ) {
-  if (!lines.features.length) return;
+  if (lines.features.length === 0) return;
   const target = [
     ["visitor-plan-labels-symbol", "visitor-plan-labels"],
     ["visitor-room-preview-labels", "visitor-room-preview-labels"],
@@ -115,7 +115,7 @@ export function watchCampusRouteLabels(
     )
       return;
     previous = keys;
-    if (!keys.length) {
+    if (keys.length === 0) {
       map.setFilter(id, null);
       return;
     }
@@ -135,6 +135,6 @@ export function watchCampusRouteLabels(
   map.on("moveend", update);
   return () => {
     map.off("moveend", update);
-    if (previous.length && current()) map.setFilter(id, null);
+    if (previous.length > 0 && current()) map.setFilter(id, null);
   };
 }

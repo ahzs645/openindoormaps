@@ -605,6 +605,36 @@ test("Building 09 to 08-S101 uses the side entrance or two ramps on Floor 1", ()
   }
 });
 
+test("repeated short changes give distinct directions in boarding order on Floor 1", () => {
+  for (const reverse of [false, true]) {
+    const a = reverse ? "08-S101" : "09-201",
+      b = reverse ? "09-201" : "08-S101";
+    for (const [mode, closures, actions] of [
+      ["walk", [], ["6 west steps", "6 side steps"]],
+      ["walk", ["1948987"], ["6 west steps", "6 curved steps"]],
+      ["nosteps", [], ["the west ramp", "the switchback ramp"]],
+    ] as const) {
+      const path = trip(a, b, mode, [...closures]);
+      const route = toCentralRoute(data, path);
+      const movements = centralStepInstructions(data, route, a, b).filter(
+        (s) => s.type === "floor-change",
+      );
+      assert.deepEqual(
+        movements.map((s) => s.message),
+        (reverse ? [...actions].reverse() : actions).map(
+          (action) =>
+            "Take " + action + (reverse ? " down" : " up") + " 1 m on Floor 1.",
+        ),
+      );
+      assert.deepEqual(
+        movements.map((s) => s.levelId),
+        path.changes.map((c) => c.from),
+      );
+      assert.ok(movements.every((s) => s.floorsTraversed === 0));
+    }
+  }
+});
+
 test("Building 09 keeps the west steps and ramp distinct and carries model warnings", () => {
   const walk = trip("04-126", "09-200");
   const noSteps = trip("04-126", "09-200", "nosteps");

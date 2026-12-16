@@ -1,6 +1,7 @@
 // Run on the built local campus app. This test uses only visible controls.
 // node scripts/indoor/check-central-stair-inspection.mjs http://127.0.0.1:8625/ ./proof
 import assert from "node:assert/strict";
+import process from "node:process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -52,6 +53,19 @@ async function checkTrip(file, closed = false, reverse = false) {
   await expect(result).toContainText("0 floor changes");
   await expect(result).toContainText("2 short level changes");
   await expect(result).toContainText(closed ? "six curved steps" : "1948987");
+  const flights = ["west", closed ? "curved" : "side"];
+  if (reverse) flights.reverse();
+  await expect(result.getByTestId("campus-heights").locator("li")).toHaveText(
+    flights.map(
+      (name) =>
+        "Take 6 " +
+        name +
+        " steps " +
+        (reverse ? "down" : "up") +
+        " 1 m on Floor 1.",
+    ),
+    loaded,
+  );
   await expect(inspector).toHaveCount(0);
   for (const marker of ["A", "B"]) {
     await expect(

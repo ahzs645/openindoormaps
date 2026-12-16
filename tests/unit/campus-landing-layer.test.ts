@@ -8,9 +8,9 @@ import {
 
 test("tight landings retain the name, direction and height without shortening route cues", () => {
   const brief = briefLandingCaption;
-  assert.equal(brief("Side steps · Up 1 m"), "Side steps ↑1\u202fm");
-  assert.equal(brief("Curved steps · Down 1 m"), "Curved steps ↓1\u202fm");
-  assert.equal(brief("Ramp · Up 0.75 m"), "Ramp ↑0.75\u202fm");
+  assert.equal(brief("Side steps · Up 1 m"), "Side steps ↑1\u202Fm");
+  assert.equal(brief("Curved steps · Down 1 m"), "Curved steps ↓1\u202Fm");
+  assert.equal(brief("Ramp · Up 0.75 m"), "Ramp ↑0.75\u202Fm");
   assert.equal(brief("6 side steps · Down 1 m on Floor 1"), undefined);
   assert.equal(brief("24 steps · Up 3 m to Floor 4"), undefined);
   assert.equal(brief("Lift · 1, 2"), undefined);

@@ -398,12 +398,23 @@ export function centralStepInstructions(
     if (step.type !== "floor-change") continue;
     const change = changes[i++];
     if (!change) continue;
+    // Two 1 m rises can otherwise produce identical consecutive directions.
+    // Use the same names as the map when a trip has several short flights
+    // or several ramps, without treating them as separate campus floors.
+    const repeated = changes.some(
+      (other) => other !== change && other.kind === change.kind,
+    );
+    const localName = repeated ? change.name.split(" · ")[1] : undefined;
     const action =
       change.kind === "ramp"
-        ? "the ramp"
+        ? "the " + (localName?.endsWith(" ramp") ? localName : "ramp")
         : change.kind === "elevator"
           ? "the lift"
-          : change.steps + " steps";
+          : change.steps +
+            " " +
+            (change.kind === "local-steps" && localName?.endsWith(" steps")
+              ? localName
+              : "steps");
     const height = Math.abs(change.rise).toFixed(1).replace(/\.0$/, "");
     const floor = projectFloorName(data, change.to);
     // An instruction to climb is read at its foot. Keep the arrival point
