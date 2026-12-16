@@ -1,3 +1,8 @@
+import { campusLevelName } from "./campus-link";
+import { centralEndpoint, centralStepInstructions } from "./central-routing";
+import { campusStopPoint, campusReference } from "./campus-hallways";
+import { CampusReference } from "./campus-reference";
+import { CampusPathLegend } from "./campus-options";
 import { isHorizontalCirculationAnnotation } from "./horizontal-circulation-annotations";
 import type { ProjectRouteDiagnostic } from "./route-diagnostics";
 import {
@@ -114,6 +119,11 @@ export function ProjectNavigation({
   arrivalMessage,
   arrivalReasons,
   routeSettings,
+  campusPicker,
+  central = false,
+  onCampus,
+  onUseCentral,
+  centralWarnings,
   selected,
   onStart,
   onEnd,
@@ -168,6 +178,11 @@ export function ProjectNavigation({
   arrivalMessage?: string;
   arrivalReasons: Partial<Record<ProjectArrivalMode, string>>;
   routeSettings?: ReactNode;
+  campusPicker?: ReactNode;
+  central?: boolean;
+  onCampus?: () => void;
+  onUseCentral?: () => void;
+  centralWarnings?: string[];
   selected: string;
   onStart: (key: string) => void;
   onEnd: (key: string) => void;
@@ -235,15 +250,20 @@ export function ProjectNavigation({
   const steps = useMemo(
     () =>
       route
-        ? projectNavigationSteps(
+        ? (central ? centralStepInstructions : projectNavigationSteps)(
             data,
             route,
             placeName(data, departure),
             placeName(data, destination),
           )
         : [],
-    [data, route, departure, destination],
+    [data, route, departure, destination, central],
   );
+  const heightChanges = steps.filter((s) => s.type === "floor-change");
+  const shortChanges = central
+    ? heightChanges.filter((s) => s.floorsTraversed === 0).length
+    : 0;
+  const floorChanges = heightChanges.length - shortChanges;
   const summary = useMemo(() => summarizeRoute(steps), [steps]);
   const transitRooms = useMemo(
     () => (route ? routeTransitRooms(data, route, start, end) : []),
@@ -253,26 +273,28 @@ export function ProjectNavigation({
   const destinations = useMemo(
     () =>
       data.records
-        .filter(
-          (room) =>
-            isProjectDestination(room) &&
-            !isHorizontalCirculationAnnotation(data, room) &&
-            !isVisitorHallway(room) &&
-            (showPassThroughPlaces ||
-              !isPassThroughPlace(room) ||
-              room.key === start ||
-              room.key === end),
+        .filter((room) =>
+          central
+            ? centralEndpoint(room)
+            : isProjectDestination(room) &&
+              !isHorizontalCirculationAnnotation(data, room) &&
+              !isVisitorHallway(room) &&
+              (showPassThroughPlaces ||
+                !isPassThroughPlace(room) ||
+                room.key === start ||
+                room.key === end),
         )
         .sort((a, b) => placeName(data, a).localeCompare(placeName(data, b))),
-    [data, showPassThroughPlaces, start, end],
+    [data, showPassThroughPlaces, start, end, central],
   );
   const matches = useMemo(
     () =>
       data.records
         .filter(
           (r) =>
-            !isHorizontalCirculationAnnotation(data, r) &&
-            isPlaceSearchCandidate(r, query, showPassThroughPlaces) &&
+            ((central && (centralEndpoint(r) || campusReference(r.key))) ||
+              (!isHorizontalCirculationAnnotation(data, r) &&
+                isPlaceSearchCandidate(r, query, showPassThroughPlaces))) &&
             (!r.circulation ||
               isNamedOpenPlace(r) ||
               !!query ||
@@ -289,34 +311,41 @@ export function ProjectNavigation({
                 projectPlaceCategory(data, r)),
         )
         .slice(0, 35),
-    [data, query, category, showPassThroughPlaces, managedLocations],
+    [data, query, category, showPassThroughPlaces, managedLocations, central],
   );
   useEffect(() => {
     if (
-      data.records.some((room) => room.key === start && isVisitorHallway(room))
+      data.records.some(
+        (room) =>
+          room.key === start &&
+          (central ? !centralEndpoint(room) : isVisitorHallway(room)),
+      )
     )
       onStart("");
     if (
       data.records.some(
         (room) =>
           room.key === end &&
-          (isVisitorHallway(room) ||
-            isHorizontalCirculationAnnotation(data, room)),
+          (central
+            ? !centralEndpoint(room)
+            : isVisitorHallway(room) ||
+              isHorizontalCirculationAnnotation(data, room)),
       )
     )
       onEnd("");
-  }, [data, start, end, onStart, onEnd]);
+  }, [data, start, end, onStart, onEnd, central]);
   useEffect(() => {
     if (
       record &&
       !record.stair &&
+      !(central && (centralEndpoint(record) || campusReference(record.key))) &&
       !isRestrictedArea(record) &&
       (isVisitorHallway(record) ||
         isHorizontalCirculationAnnotation(data, record) ||
         (!showPassThroughPlaces && isPassThroughPlace(record)))
     )
       onPick("area", "");
-  }, [data, showPassThroughPlaces, record, onPick]);
+  }, [data, showPassThroughPlaces, record, onPick, central]);
   useEffect(() => {
     setFollowing(false);
     setPlaying(false);
@@ -375,6 +404,20 @@ export function ProjectNavigation({
     };
   }, [following, map]);
   const choose = (r: IndoorRecord) => {
+    if (central && r.properties?.centralHallStop === true) {
+      const at = campusStopPoint(data, r);
+      if (!at) return;
+      onPick("area", r.key);
+      onFloor(r.levelId);
+      if (map)
+        fitProjectPlaceBounds(map, new LngLatBounds(at, at), {
+          maxZoom: 21,
+          pitch: roomThree ? 55 : 0,
+          bearing: map.getBearing(),
+          duration: 500,
+        });
+      return;
+    }
     if (onLocate) {
       onLocate(r.key);
       return;
@@ -408,9 +451,21 @@ export function ProjectNavigation({
   // only highlights the place on large native maps; preview/floor controls
   // still explicitly select the floor that the visitor wants to see.
   const chooseEndpoint = (r: IndoorRecord) => {
+    // A central stair endpoint denotes a landing. Inspecting its source
+    // area can open an unrelated, disabled flight over the route.
+    if (central && r.stair) {
+      onPick("area", "");
+      return;
+    }
     if (data.nativeIndoorEnvelopes && largeIndoorProject(data))
       onPick("area", r.key);
     else choose(r);
+  };
+  const openDirections = (target: "start" | "end") => {
+    // Leave deliberate stair inspection when switching to directions.
+    if (central && record?.stair) onPick("area", "");
+    onPickTarget(target);
+    setDirections(true);
   };
   const close = () => {
     setFollowing(false);
@@ -418,6 +473,112 @@ export function ProjectNavigation({
     setDirections(true);
     onPickTarget(start ? "end" : "start");
   };
+  const calculatedResult =
+    start &&
+    end &&
+    (sameRoutePlace(start, end) ? (
+      <p
+        className="project-nav-result"
+        role="status"
+        data-testid="project-route-same-place"
+      >
+        Departure and destination are the same place. Choose another
+        destination.
+      </p>
+    ) : calculating ? (
+      <p
+        className="project-nav-result"
+        role="status"
+        data-testid="project-route-calculating"
+      >
+        {preparingRoutes ? "Preparing directions…" : "Calculating directions…"}
+        {!central && onUseCentral && (
+          <>
+            {" "}
+            The first prepared route can take several minutes.{" "}
+            <button type="button" onClick={onUseCentral}>
+              Use central hallways
+            </button>
+          </>
+        )}
+      </p>
+    ) : route ? (
+      <div className="project-nav-result" data-testid="project-route-result">
+        <strong>
+          {route.distanceMetres.toFixed(1)} m ·{" "}
+          {Math.max(1, Math.round(summary.durationSeconds / 60))} min
+        </strong>
+        <p>
+          {floorChanges} {floorChanges === 1 ? "floor change" : "floor changes"}
+          {shortChanges > 0 &&
+            " · " +
+              shortChanges +
+              (shortChanges === 1
+                ? " short level change"
+                : " short level changes")}{" "}
+          · {steps.filter((s) => s.type === "turn").length}{" "}
+          {steps.filter((s) => s.type === "turn").length === 1
+            ? "turn"
+            : "turns"}
+        </p>
+        {central && heightChanges.length > 0 && (
+          <ol className="campus-heights" data-testid="campus-heights">
+            {heightChanges.map((step, idx) => (
+              <li key={idx}>{step.message}</li>
+            ))}
+          </ol>
+        )}
+        {centralWarnings?.map((text) => (
+          <p key={text} className="project-access-note">
+            {text}
+          </p>
+        ))}
+        {route.unknownAccessAreas.length > 0 && (
+          <p className="project-access-note">
+            Public access is unknown for {route.unknownAccessAreas.length}{" "}
+            areas.
+          </p>
+        )}
+        {route.unknownAccessibilityEdges > 0 && (
+          <p className="project-access-note">
+            Step-free access is unconfirmed for{" "}
+            {route.unknownAccessibilityEdges}{" "}
+            {route.unknownAccessibilityEdges === 1
+              ? "connection"
+              : "connections"}
+            .
+          </p>
+        )}
+        {transitRooms.length > 0 && (
+          <p className="project-access-note">
+            This route passes through{" "}
+            {transitRooms.map((room) => placeName(data, room)).join(", ")}.
+            Check that these rooms permit passage.
+          </p>
+        )}
+        <button
+          className="project-primary"
+          // Keep the search field's blur from moving this button
+          // between mouse-down and click when suggestions are open.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            setActiveStep(0);
+            onPickTarget(null);
+            setFollowing(true);
+          }}
+        >
+          Preview directions
+        </button>
+      </div>
+    ) : (
+      <div data-testid="project-route-result" className="project-warning">
+        <p>
+          {calculationError ??
+            arrivalMessage ??
+            visitorRouteFailureMessage(failure, mode)}
+        </p>
+      </div>
+    ));
   return (
     <div
       className={`project-visitor-ui ${following ? "project-following" : ""} ${directions ? "project-directions" : ""}`}
@@ -426,13 +587,28 @@ export function ProjectNavigation({
       {routeLinkNotice && <p role="status">{routeLinkNotice}</p>}
       {following && steps.length > 0 ? (
         <HospitalRoutePreview
+          alternateRoute={
+            onCampus
+              ? {
+                  label: "Four-floor campus map",
+                  onSelect: () => {
+                    setPlaying(false);
+                    onCampus();
+                  },
+                }
+              : undefined
+          }
           instructions={steps}
           activeStep={activeStep}
           summary={summary}
           departure={placeName(data, departure)}
           destination={placeName(data, destination)}
           building={projectBuildingName(data, steps[activeStep].building)}
-          floor={projectFloorName(data, steps[activeStep].levelId)}
+          floor={
+            (central
+              ? campusLevelName(steps[activeStep].levelId)
+              : undefined) ?? projectFloorName(data, steps[activeStep].levelId)
+          }
           isPreviewing={playing}
           onBack={close}
           onStep={(index) => {
@@ -467,9 +643,17 @@ export function ProjectNavigation({
                   <ArrowDownUp size={18} />
                 </button>
               </div>
-              <h2>Directions</h2>
+              <h2>
+                {central && departure && destination
+                  ? (departure.number || departure.name) +
+                    " → " +
+                    (destination.number || destination.name)
+                  : "Directions"}
+              </h2>
+              {central && calculatedResult}
               <p className="project-field-label">From</p>
               <ProjectPlaceSearch
+                central={central}
                 data={data}
                 places={destinations}
                 searchTags={Object.fromEntries(
@@ -493,6 +677,7 @@ export function ProjectNavigation({
               />
               <p className="project-field-label">To</p>
               <ProjectPlaceSearch
+                central={central}
                 data={data}
                 places={destinations}
                 searchTags={Object.fromEntries(
@@ -527,106 +712,23 @@ export function ProjectNavigation({
                     ? "Type a destination or click a place on the map."
                     : "Type a departure or click a place on the map."}
               </p>
-              <ProjectRouteProfileMenu mode={mode} onChange={onMode} />
-              <ProjectRouteArrivalMenu
-                mode={arrivalMode}
-                onChange={onArrivalMode}
-                reasons={arrivalReasons}
-              />
+              {campusPicker}
+              {!central && (
+                <>
+                  <ProjectRouteProfileMenu
+                    mode={mode}
+                    onChange={onMode}
+                    onCampus={onCampus}
+                  />
+                  <ProjectRouteArrivalMenu
+                    mode={arrivalMode}
+                    onChange={onArrivalMode}
+                    reasons={arrivalReasons}
+                  />
+                </>
+              )}
               {routeSettings}
-              {start &&
-                end &&
-                (sameRoutePlace(start, end) ? (
-                  <p
-                    className="project-nav-result"
-                    role="status"
-                    data-testid="project-route-same-place"
-                  >
-                    Departure and destination are the same place. Choose another
-                    destination.
-                  </p>
-                ) : calculating ? (
-                  <p
-                    className="project-nav-result"
-                    role="status"
-                    data-testid="project-route-calculating"
-                  >
-                    {preparingRoutes
-                      ? "Preparing directions…"
-                      : "Calculating directions…"}
-                  </p>
-                ) : route ? (
-                  <div
-                    className="project-nav-result"
-                    data-testid="project-route-result"
-                  >
-                    <strong>
-                      {route.distanceMetres.toFixed(1)} m ·{" "}
-                      {Math.max(1, Math.round(summary.durationSeconds / 60))}{" "}
-                      min
-                    </strong>
-                    <p>
-                      {steps.filter((s) => s.type === "floor-change").length}{" "}
-                      {steps.filter((s) => s.type === "floor-change").length ===
-                      1
-                        ? "floor change"
-                        : "floor changes"}{" "}
-                      · {steps.filter((s) => s.type === "turn").length}{" "}
-                      {steps.filter((s) => s.type === "turn").length === 1
-                        ? "turn"
-                        : "turns"}
-                    </p>
-                    {route.unknownAccessAreas.length > 0 && (
-                      <p className="project-access-note">
-                        Public access is unknown for{" "}
-                        {route.unknownAccessAreas.length} areas.
-                      </p>
-                    )}
-                    {route.unknownAccessibilityEdges > 0 && (
-                      <p className="project-access-note">
-                        Step-free access is unconfirmed for{" "}
-                        {route.unknownAccessibilityEdges}{" "}
-                        {route.unknownAccessibilityEdges === 1
-                          ? "connection"
-                          : "connections"}
-                        .
-                      </p>
-                    )}
-                    {transitRooms.length > 0 && (
-                      <p className="project-access-note">
-                        This route passes through{" "}
-                        {transitRooms
-                          .map((room) => placeName(data, room))
-                          .join(", ")}
-                        . Check that these rooms permit passage.
-                      </p>
-                    )}
-                    <button
-                      className="project-primary"
-                      // Keep the search field's blur from moving this button
-                      // between mouse-down and click when suggestions are open.
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => {
-                        setActiveStep(0);
-                        onPickTarget(null);
-                        setFollowing(true);
-                      }}
-                    >
-                      Preview directions
-                    </button>
-                  </div>
-                ) : (
-                  <div
-                    data-testid="project-route-result"
-                    className="project-warning"
-                  >
-                    <p>
-                      {calculationError ??
-                        arrivalMessage ??
-                        visitorRouteFailureMessage(failure, mode)}
-                    </p>
-                  </div>
-                ))}
+              {!central && calculatedResult}
             </>
           ) : (
             <>
@@ -650,6 +752,7 @@ export function ProjectNavigation({
               </div>
               {settings && (
                 <div className="project-map-preferences">
+                  {campusPicker}
                   <BasemapSettingsPanel
                     settings={basemapBuildings}
                     onChange={onBasemapBuildings}
@@ -744,8 +847,9 @@ export function ProjectNavigation({
                     />
                     Show hallway paths
                   </label>
-                  {showPathGuides && <HallwayPathLegend />}
-                  {showPathGuides && onHeldPaths && (
+                  {showPathGuides &&
+                    (central ? <CampusPathLegend /> : <HallwayPathLegend />)}
+                  {showPathGuides && !central && onHeldPaths && (
                     <label>
                       <input
                         type="checkbox"
@@ -763,11 +867,14 @@ export function ProjectNavigation({
                     />
                     Show vestibule doors
                   </label>
-                  <ProjectRouteProfileMenu
-                    label="Navigation preference"
-                    mode={mode}
-                    onChange={onMode}
-                  />
+                  {!central && (
+                    <ProjectRouteProfileMenu
+                      label="Navigation preference"
+                      mode={mode}
+                      onChange={onMode}
+                      onCampus={onCampus}
+                    />
+                  )}
                   <label>
                     <input
                       type="checkbox"
@@ -783,7 +890,9 @@ export function ProjectNavigation({
                 </div>
               )}
               {record &&
-                (isRestrictedArea(record) ||
+                ((central &&
+                  (centralEndpoint(record) || campusReference(record.key))) ||
+                  isRestrictedArea(record) ||
                   !isPassThroughPlace(record) ||
                   showPassThroughPlaces) && (
                   <div className="project-place-card">
@@ -815,7 +924,11 @@ export function ProjectNavigation({
                       {record.number} ·{" "}
                       {projectBuildingName(data, record.building)}
                     </p>
-                    <p>{projectFloorName(data, record.levelId)}</p>
+                    <p>
+                      {(central
+                        ? campusLevelName(record.levelId, record.key)
+                        : undefined) ?? projectFloorName(data, record.levelId)}
+                    </p>
                     {placeMetadata?.department && (
                       <p>{placeMetadata.department}</p>
                     )}
@@ -834,7 +947,11 @@ export function ProjectNavigation({
                         Off limits · Staff only
                       </p>
                     ) : (
-                      !record.arrivalNodeId && (
+                      !record.arrivalNodeId &&
+                      !(
+                        central &&
+                        (centralEndpoint(record) || campusReference(record.key))
+                      ) && (
                         <p className="project-access-note">
                           Entrance needs review before directions are available.
                         </p>
@@ -843,24 +960,46 @@ export function ProjectNavigation({
                     {managedLocation && (
                       <LocationDetails location={managedLocation} />
                     )}
+                    {central && !isRestrictedArea(record) && (
+                      <CampusReference
+                        selected={record}
+                        records={data.records}
+                        onView={choose}
+                      />
+                    )}
+                    {central &&
+                      !campusReference(record.key) &&
+                      !centralEndpoint(record) &&
+                      !isRestrictedArea(record) && (
+                        <p className="project-access-note">
+                          There is no ordinary central hallway stop for this
+                          place. See the four-floor map for the access review.
+                        </p>
+                      )}
                     <div className="project-place-actions">
                       <button
-                        disabled={record.access === "staff" || !record.walkable}
+                        disabled={
+                          central
+                            ? !centralEndpoint(record)
+                            : record.access === "staff" || !record.walkable
+                        }
                         onClick={() => {
                           onStart(record.key);
-                          onPickTarget("end");
-                          setDirections(true);
+                          openDirections("end");
                         }}
                       >
                         From here
                       </button>
                       <button
                         className="project-primary"
-                        disabled={record.access === "staff" || !record.walkable}
+                        disabled={
+                          central
+                            ? !centralEndpoint(record)
+                            : record.access === "staff" || !record.walkable
+                        }
                         onClick={() => {
                           onEnd(record.key);
-                          onPickTarget("start");
-                          setDirections(true);
+                          openDirections("start");
                         }}
                       >
                         Directions
@@ -889,7 +1028,9 @@ export function ProjectNavigation({
                           <strong>{placeName(data, r)}</strong>
                           <small>
                             {projectBuildingName(data, r.building)} ·{" "}
-                            {projectFloorName(data, r.levelId)}
+                            {(central
+                              ? campusLevelName(r.levelId, r.key)
+                              : undefined) ?? projectFloorName(data, r.levelId)}
                           </small>
                         </span>
                       </button>
@@ -909,10 +1050,7 @@ export function ProjectNavigation({
               )}
               <button
                 className="project-directions-entry"
-                onClick={() => {
-                  setDirections(true);
-                  onPickTarget(start ? "end" : "start");
-                }}
+                onClick={() => openDirections(start ? "end" : "start")}
               >
                 <ArrowDownUp size={18} /> Get directions
               </button>

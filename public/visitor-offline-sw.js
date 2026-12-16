@@ -13,6 +13,9 @@
   const activeKey = new URL("__visitor_offline_active__", base).href;
   const cacheManifestKey = new URL("__visitor_offline_manifest__", base).href;
   const hashPattern = /^[a-f0-9]{64}$/;
+  // Only the Vite-emitted campus viewer asset is an app binary.
+  // Progressive manifests, packages and routing data stay in IndexedDB.
+  const atlasAsset = /^assets\/atlas-[\w-]{8,64}\.bin$/;
   const jobs = new Map();
   let queue = Promise.resolve();
   const abort = (signal) => {
@@ -38,6 +41,7 @@
       path.split("/").some((s) => !s || s === "." || s === "..") ||
       (path !== "index.html" &&
         path !== "glyphs/LICENSE.txt" &&
+        !atlasAsset.test(path) &&
         !(path.startsWith("glyphs/") && path.endsWith(".pbf")) &&
         !/\.(?:m?js|css|wasm|woff2?|ttf|otf|eot|svg|png|jpe?g|webp|gif|ico|webmanifest)$/i.test(
           path,
@@ -58,7 +62,7 @@
         "assets,basePath,format,revisionSha256,totalBytes,version" ||
       m.format !== FORMAT ||
       m.version !== 1 ||
-      m.basePath !== base.pathname ||
+      (m.basePath !== "./" && m.basePath !== base.pathname) ||
       !hashPattern.test(m.revisionSha256) ||
       !Array.isArray(m.assets) ||
       m.assets.length === 0 ||
@@ -381,6 +385,7 @@
     )
       return;
     const visitor = base.pathname + "projects/visitor";
+    const campus = base.pathname + "projects/campus";
     if (
       request.mode === "navigate" &&
       // HashRouter's /#/projects/visitor is sent to the server as the app
@@ -388,7 +393,9 @@
       (url.pathname === base.pathname ||
         url.pathname === base.pathname + "index.html" ||
         url.pathname === visitor ||
-        url.pathname === visitor + "/")
+        url.pathname === visitor + "/" ||
+        url.pathname === campus ||
+        url.pathname === campus + "/")
     ) {
       event.respondWith(
         (async () => {
@@ -412,6 +419,7 @@
       return;
     }
     if (
+      !atlasAsset.test(url.pathname.slice(base.pathname.length)) &&
       url.pathname !== base.pathname + "glyphs/LICENSE.txt" &&
       !(
         url.pathname.startsWith(base.pathname + "glyphs/") &&

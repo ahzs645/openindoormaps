@@ -7,12 +7,14 @@ export type ProjectRouteLink = {
   end: string;
   mode: "public" | "accessible";
   allowOtherRoomTransit?: boolean;
+  central?: import("./campus-link").CampusProfile | null;
 };
 
 /** Links select existing places; the normal route calculator still checks access. */
 export function readProjectRouteLink(
   search: string,
   data: Pick<IndoorDataset, "records">,
+  centralStop?: (room: IndoorDataset["records"][number]) => boolean,
 ): ProjectRouteLink & { notice: string } {
   const params = new URLSearchParams(search);
   const endpoint = (name: string) => {
@@ -20,7 +22,7 @@ export function readProjectRouteLink(
     const place = data.records.find((record) => record.key === key);
     return place?.walkable &&
       place.access !== "staff" &&
-      !isVisitorHallway(place)
+      (centralStop ? centralStop(place) : !isVisitorHallway(place))
       ? key
       : "";
   };
@@ -54,6 +56,10 @@ export function projectRouteLinkUrl(state: ProjectRouteLink, base: string) {
   if (state.end) params.set("to", state.end);
   if (state.mode === "accessible") params.set("accessible", "1");
   if (state.allowOtherRoomTransit === true) params.set("roomTransit", "1");
+  if (state.central !== undefined) {
+    if (state.central) params.set("central", state.central);
+    else params.delete("central");
+  }
   if (hashRoute)
     url.hash = url.hash.split("?")[0] + (params.size > 0 ? `?${params}` : "");
   return url.toString();

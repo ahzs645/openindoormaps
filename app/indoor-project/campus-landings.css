@@ -1,0 +1,259 @@
+.campus-landings {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 3;
+}
+.maplibregl-map .campus-landings button.campus-landing {
+  --landing: #98451f;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  color: white;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  pointer-events: auto;
+  cursor: pointer;
+  font:
+    600 11px / 1.3 system-ui,
+    sans-serif;
+}
+.maplibregl-map .campus-landings button.campus-landing[data-kind="ramp"] {
+  --landing: #11685e;
+}
+.maplibregl-map .campus-landings button.campus-landing[data-kind="elevator"] {
+  --landing: #244b69;
+}
+/* Shrink only the visible symbol. Keep the 18 px button, focus ring,
+   landing coordinate, direction label and tap action unchanged. */
+.campus-landing-icon {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  max-width: var(--rise-icon-limit, none);
+  max-height: var(--rise-icon-limit, none);
+  width: 10px;
+  height: 10px;
+  margin: auto;
+  border-radius: 50%;
+  background: var(--landing);
+  border: 1.5px solid white;
+  box-shadow: 0 1px 3px #172b412e;
+  font-size: 0;
+}
+.campus-landings[data-near="true"] .campus-landing-icon {
+  width: 18px;
+  height: 18px;
+  font:
+    700 12px / 1 system-ui,
+    sans-serif;
+}
+.campus-landing[data-compact-rise] .campus-landing-icon {
+  color: transparent;
+  border-width: 1px;
+  box-shadow: none;
+}
+.campus-landing-text {
+  visibility: hidden;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max-content;
+  color: var(--landing);
+  background: #ffffffee;
+  border-radius: 4px;
+  padding: 2px 5px;
+  box-shadow: 0 1px 3px #172b412e;
+  white-space: pre;
+  text-align: left;
+  pointer-events: auto;
+}
+.campus-landing-text[data-narrow] {
+  max-width: 94px;
+  line-height: 1.15;
+  white-space: normal;
+  text-wrap: balance;
+}
+.campus-landing:focus-visible {
+  outline: 3px solid #0074bc;
+  outline-offset: 1px;
+}
+.campus-landing[aria-expanded="true"] {
+  z-index: 2;
+}
+.campus-landing[aria-expanded="true"] .campus-landing-text {
+  color: white;
+  background: var(--landing);
+  font-size: 12px;
+  padding: 6px 9px;
+  line-height: 1.45;
+}
+
+/* The source marker and the checked landing can occupy the same stair.
+   With central guides visible, draw the checked symbol once. */
+.maplibregl-canvas-container:has(.campus-landings)
+  [data-testid="project-connector-markers"] {
+  display: none;
+}
+.campus-endpoint {
+  --leader-inset: 50%;
+  --landing: #0b544d;
+  position: absolute;
+  transform: translate(-50%, -82%);
+  min-width: 20px;
+  text-align: center;
+  padding: 2px 4px;
+  border: 2px solid white;
+  color: white;
+  background: var(--landing);
+  box-shadow: 0 1px 3px #132c4055;
+  font:
+    700 12px/1.1 system-ui,
+    sans-serif;
+  border-radius: 11px;
+  z-index: 2;
+  pointer-events: none;
+}
+.campus-endpoint[data-endpoint="B"] {
+  --landing: #8e3552;
+}
+.campus-landings[data-trip="true"]
+  .campus-landing:not([data-boarding]):not([aria-expanded="true"])
+  .campus-landing-icon {
+  font-size: 0;
+  width: 8px;
+  height: 8px;
+  opacity: 0.82;
+}
+.campus-landings[data-trip="true"] .campus-landing[data-boarding] {
+  z-index: 1;
+}
+.campus-landings[data-trip="true"]
+  .campus-landing[data-boarding]
+  .campus-landing-icon {
+  height: 19px;
+  width: 19px;
+  font:
+    700 13px/1 system-ui,
+    sans-serif;
+}
+.campus-landings[data-trip="true"]
+  .campus-landing[data-boarding]
+  .campus-landing-text {
+  color: white;
+  background: var(--landing);
+  font-size: 11.5px;
+  border-radius: 5px;
+  padding: 4px 7px;
+  box-shadow:
+    0 0 0 1.5px white,
+    0 2px 4px #122d3833;
+}
+.campus-landings[data-trip="true"] .campus-landing[aria-expanded="true"] {
+  z-index: 4;
+}
+
+.campus-picker label.campus-filter {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px !important;
+  min-height: 34px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.campus-picker label.campus-filter input[type="checkbox"] {
+  accent-color: #12675c;
+  margin: 0;
+  width: 17px;
+  height: 17px;
+  min-height: 17px;
+}
+.campus-picker .campus-closures {
+  border-block: 1px solid #cce3dd;
+}
+.campus-picker .campus-closures summary {
+  padding: 8px 0;
+}
+
+.maplibregl-map .campus-upper-hall {
+  pointer-events: none;
+  padding: 4px 8px;
+  color: white;
+  background: #164b48;
+  border: 1px solid white;
+  border-radius: 6px;
+  font:
+    600 12px/1.4 system-ui,
+    sans-serif;
+  white-space: nowrap;
+}
+.campus-upper-hall::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  transform: translateX(-50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #164b48;
+  border: 1px solid white;
+}
+
+/* Where a pin is beside two parallel guides, give the expanded
+   details a wrapped alternative before moving them farther away. */
+.campus-landing[aria-expanded="true"] .campus-landing-text[data-narrow] {
+  max-width: 120px;
+  white-space: pre-line;
+}
+:is(.campus-landing-text, .campus-endpoint)[data-stem]::before {
+  content: "";
+  position: absolute;
+  background-color: var(--landing);
+  pointer-events: none;
+}
+:is(.campus-landing-text, .campus-endpoint):is(
+    [data-stem="above"],
+    [data-stem="below"]
+  )::before {
+  left: var(--leader-inset);
+  height: var(--leader-length);
+  width: 1px;
+}
+:is(.campus-landing-text, .campus-endpoint):is(
+    [data-stem="left"],
+    [data-stem="right"]
+  )::before {
+  top: var(--leader-inset);
+  width: var(--leader-length);
+  height: 1px;
+}
+:is(.campus-landing-text, .campus-endpoint)[data-stem="above"]::before {
+  bottom: 100%;
+}
+:is(.campus-landing-text, .campus-endpoint)[data-stem="below"]::before {
+  top: 100%;
+}
+:is(.campus-landing-text, .campus-endpoint)[data-stem="left"]::before {
+  right: 100%;
+}
+:is(.campus-landing-text, .campus-endpoint)[data-stem="right"]::before {
+  left: 100%;
+}
+
+.campus-landing-text[data-compact][data-brief] {
+  padding: 2px;
+  font-size: 10.5px;
+  letter-spacing: -0.15px;
+  white-space: nowrap;
+}
+.campus-landing-text[data-compact][data-narrow] {
+  max-width: 78px;
+  padding: 2px 3px;
+  line-height: 1.1;
+}

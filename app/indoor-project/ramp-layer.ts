@@ -1,5 +1,8 @@
+import { matchFloorDepth, resizeFloorBias } from "./campus-ribbon-depth";
 import { MercatorCoordinate, type CustomLayerInterface } from "maplibre-gl";
+import type { CampusOverlay } from "./campus-hallways";
 import * as THREE from "three";
+import { campusStairRibbon } from "./campus-stair-ribbon";
 import { routeRibbonPositions } from "./route-ribbon";
 import { floorHeightDatum, nativeRampHeightDatum } from "./relative-heights";
 import { HALLWAY_COLOR } from "./display-passages";
@@ -23,6 +26,7 @@ export function nativeRampLayer(
   nativeModel = false,
   relativeHeights = false,
   displayContext?: { physicalHeights: boolean; datumFeet: number },
+  central?: CampusOverlay,
 ): CustomLayerInterface {
   const physicalHeights =
     displayContext?.physicalHeights ??
@@ -58,12 +62,15 @@ export function nativeRampLayer(
   });
   const unreviewedPlanMaterial = planMaterial.clone();
   unreviewedPlanMaterial.color.set("#d3d6d4");
+  const floorScale = new THREE.Vector2();
   const routeMaterial = new THREE.MeshBasicMaterial({
-    color: "#39b4f7",
+    color: route && "campusChanges" in route ? "#073BB9" : "#39b4f7",
     side: THREE.DoubleSide,
     depthTest: true,
     depthWrite: true,
   });
+  if (route && "campusChanges" in route)
+    matchFloorDepth(routeMaterial, floorScale);
   scene.add(new THREE.AmbientLight("#ffffff", 2.1));
   const light = new THREE.DirectionalLight("#ffffff", 1.5);
   light.position.set(-10, -10, 20);
@@ -176,6 +183,15 @@ export function nativeRampLayer(
         routePaths.set(path, datum);
       }
   }
+  const stairIds = new Set(
+    route && "campusChanges" in route
+      ? route.edges
+          .filter(
+            (edge) => edge.kind === "local-steps" || edge.kind === "stairs",
+          )
+          .map((edge) => edge.id)
+      : [],
+  );
   for (const [path, datum] of routePaths) {
     const points = path.pointsFeet.map((p): [number, number, number] => {
       const point = MercatorCoordinate.fromLngLat(geographicPoint(data, p));
@@ -185,7 +201,9 @@ export function nativeRampLayer(
         (p[2] - datum) * data.alignment.verticalMetresPerFoot + 0.07,
       ];
     });
-    const ribbon = routeRibbonPositions(points);
+    const ribbon = path.edgeIds.some((id) => stairIds.has(id))
+      ? campusStairRibbon(points)
+      : routeRibbonPositions(points);
     const lineGeometry = new THREE.BufferGeometry();
     lineGeometry.setAttribute(
       "position",
@@ -196,6 +214,62 @@ export function nativeRampLayer(
     scene.add(line);
   }
 
+  // Batch the campus guides by ink. Shared guide ends and all physical changes
+  // keep the same surveyed XYs and vertical samples as the routing worker.
+  const guideMaterials: THREE.MeshBasicMaterial[] = [];
+  if (central && physicalHeights && (three || nativeModel)) {
+    const samples = new Map(
+      data.nativeLevels.map((row) => [row.id, row.elevationFeet]),
+    );
+    const batches = new Map<string, number[]>();
+    for (const feature of central.hallwayPaths.features) {
+      const props = feature.properties!;
+      const z = samples.get(props.levelId);
+      const color = props.warning
+        ? "#b07721"
+        : props.role === "approach"
+          ? "#257e74"
+          : "#087ffc";
+      const xyz = feature.geometry.coordinates.map(
+        ([lon, lat], i): [number, number, number] => {
+          const p = MercatorCoordinate.fromLngLat([lon, lat]);
+          const h = props.heightsFeet?.[i] ?? z;
+          return [
+            (p.x - origin.x) / metre,
+            -(p.y - origin.y) / metre,
+            (h - sharedDatum) * data.alignment.verticalMetresPerFoot + 0.045,
+          ];
+        },
+      );
+      if (!xyz.every((point) => point.every(Number.isFinite))) continue;
+      const group = batches.get(color) ?? [];
+      const width = props.role === "approach" ? 0.032 : 0.059;
+      const stroke =
+        props.kind === "local-steps"
+          ? campusStairRibbon(xyz, width)
+          : routeRibbonPositions(xyz, width);
+      for (const value of stroke) group.push(value);
+      batches.set(color, group);
+    }
+    for (const [color, values] of batches) {
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute(values, 3),
+      );
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        side: THREE.DoubleSide,
+        depthTest: true,
+        depthWrite: true,
+      });
+      matchFloorDepth(mat, floorScale);
+      const guides = new THREE.Mesh(geom, mat);
+      guides.frustumCulled = false;
+      guideMaterials.push(mat);
+      scene.add(guides);
+    }
+  }
   let renderer: THREE.WebGLRenderer | undefined;
   let mapInstance: Parameters<NonNullable<CustomLayerInterface["onAdd"]>>[0];
   return {
@@ -226,6 +300,11 @@ export function nativeRampLayer(
       planMaterial.transparent = opacity < 1;
       unreviewedPlanMaterial.opacity = opacity;
       unreviewedPlanMaterial.transparent = opacity < 1;
+      resizeFloorBias(
+        floorScale,
+        gl.drawingBufferWidth,
+        gl.drawingBufferHeight,
+      );
       camera.projectionMatrix
         .fromArray(args.defaultProjectionData.mainMatrix as number[])
         .multiply(transform);
@@ -244,6 +323,7 @@ export function nativeRampLayer(
       unreviewedMaterial.dispose();
       planMaterial.dispose();
       unreviewedPlanMaterial.dispose();
+      for (const mat of guideMaterials) mat.dispose();
       routeMaterial.dispose();
       renderer?.dispose();
     },

@@ -78,7 +78,23 @@ export async function selectVisitorOfflineShellFiles(
     throw new Error(
       "The offline build is missing its progressive visitor entry.",
     );
-  const visitors = new Set(visitorEntries);
+  // The campus dialog is lazy. Admit this viewer specifically and follow
+  // its own asset closure, keeping unrelated workspaces out of the shell.
+  const campusEntries = Object.entries(graph ?? {})
+    .filter(([, chunk]) =>
+      chunk.facadeModuleId
+        ?.replaceAll("\\", "/")
+        .split("?")[0]
+        .endsWith("/app/campus-map/campus-view.tsx"),
+    )
+    .map(([name]) => name);
+  if (!graph)
+    campusEntries.push(
+      ...candidates.filter((name) =>
+        /^assets\/campus-view(?:-[\w-]+)?\.m?js$/.test(name),
+      ),
+    );
+  const visitors = new Set([...visitorEntries, ...campusEntries]);
   const visit = async (name: string): Promise<void> => {
     if (!files.has(name) || selected.has(name)) return;
     selected.add(name);
@@ -146,14 +162,18 @@ export async function writeVisitorOfflineShellManifest(
   basePath: string,
   graph?: BuildGraph,
 ): Promise<VisitorOfflineShellManifest> {
+  // Pages builds may move as a unit. Only the literal "./" can bind to
+  // the installation directory. Every saved asset is still scope-relative.
   if (
-    !basePath.startsWith("/") ||
-    !basePath.endsWith("/") ||
-    /[\\%?#:]/.test(basePath) ||
-    basePath.split("/").some((part) => part === "." || part === "..")
+    basePath !== "./" &&
+    (!basePath.startsWith("/") ||
+      basePath.startsWith("//") ||
+      !basePath.endsWith("/") ||
+      /[\\%?#:]/.test(basePath) ||
+      basePath.split("/").some((part) => part === "." || part === ".."))
   )
     throw new Error(
-      "Offline visitor shell requires an absolute same-origin base path.",
+      "Offline visitor shell requires a same-origin base path or ./.",
     );
   const assets: VisitorOfflineShellManifest["assets"] = [];
   const candidates: string[] = [];
@@ -167,6 +187,7 @@ export async function writeVisitorOfflineShellManifest(
         entry.isFile() &&
         name !== "visitor-offline-sw.js" &&
         (name === "index.html" ||
+          /^assets\/atlas-[\w-]{8,64}\.bin$/.test(name) ||
           name === "glyphs/LICENSE.txt" ||
           (name.startsWith("glyphs/") && name.endsWith(".pbf")) ||
           /\.(?:m?js|css|wasm|woff2?|ttf|otf|eot|svg|png|jpe?g|webp|gif|ico|webmanifest)$/i.test(

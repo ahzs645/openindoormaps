@@ -1,3 +1,4 @@
+import { campusFloorChoices } from "./campus-link";
 import { floorDisplayName } from "./floor-display-name";
 import { useState } from "react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
@@ -17,19 +18,21 @@ export function ProjectFloorSelector({
   data,
   floorId,
   building,
+  campusOrder = false,
   onChange,
 }: {
   data: IndoorDataset;
   floorId: string;
   building: string;
+  campusOrder?: boolean;
   onChange: (floorId: string, building: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [changingBuilding, setChangingBuilding] = useState(false);
   const [query, setQuery] = useState("");
   const buildings = [...new Set(data.records.map((r) => r.building))].sort();
-  const floorsFor = (value: string) =>
-    data.floors.filter(
+  const floorsFor = (value: string) => {
+    const available = data.floors.filter(
       (floor) =>
         value === "all" ||
         data.records.some(
@@ -37,6 +40,13 @@ export function ProjectFloorSelector({
             room.building === value && floor.levelIds.includes(room.levelId),
         ),
     );
+    if (!campusOrder) return available;
+    const { main, other } = campusFloorChoices(available);
+    return [...main, ...other];
+  };
+  const visibleFloors = floorsFor(building);
+  if (!campusOrder)
+    visibleFloors.sort((a, b) => b.elevationFeet - a.elevationFeet);
   const floor = data.floors.find((f) => f.id === floorId);
   const buildingName =
     building === "all"
@@ -114,21 +124,19 @@ export function ProjectFloorSelector({
                 value={floorId}
                 onValueChange={(value) => onChange(value, building)}
               >
-                {[...floorsFor(building)]
-                  .sort((a, b) => b.elevationFeet - a.elevationFeet)
-                  .map((entry) => (
-                    <Menu.RadioItem
-                      key={entry.id}
-                      value={entry.id}
-                      aria-label={floorDisplayName(entry.name)}
-                      className="project-level-row"
-                    >
-                      <span className="project-level-badge">
-                        {floorBadge(entry)}
-                      </span>
-                      {floorDisplayName(entry.name)}
-                    </Menu.RadioItem>
-                  ))}
+                {visibleFloors.map((entry) => (
+                  <Menu.RadioItem
+                    key={entry.id}
+                    value={entry.id}
+                    aria-label={floorDisplayName(entry.name)}
+                    className="project-level-row"
+                  >
+                    <span className="project-level-badge">
+                      {floorBadge(entry)}
+                    </span>
+                    {floorDisplayName(entry.name)}
+                  </Menu.RadioItem>
+                ))}
               </Menu.RadioGroup>
             </>
           )}

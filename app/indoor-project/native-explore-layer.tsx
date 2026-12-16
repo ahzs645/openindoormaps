@@ -6,6 +6,7 @@ import {
 } from "./map-source-properties";
 import { useNativeExactHits } from "./use-native-exact-hits";
 import { mapDrawingFeatures } from "./map-drawing-features";
+import { campusSharedName } from "./campus-hallways";
 import { projectPlaceDisplayName } from "./visitor-metadata";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -92,12 +93,14 @@ export function NativeExploreLayer({
   fitRequest = 0,
   usePreparedDisplay = false,
   visitorOnly = false,
+  central = false,
   preparedDisplay,
   preparedDisplayError,
   onRetryPreparedDisplay,
 }: {
   /** Progressive visitor reuses exact paint and picking without authoring diagnostics. */
   visitorOnly?: boolean;
+  central?: boolean;
   onRetryPreparedDisplay?: () => void;
   usePreparedDisplay?: boolean;
   preparedDisplay?: NativeExploreResult;
@@ -680,6 +683,9 @@ export function NativeExploreLayer({
     exactHits,
     overviewLocked,
   ]);
+  const title = (room: IndoorDataset["records"][number]) =>
+    (central ? campusSharedName(room.key, room.number) : undefined) ??
+    projectPlaceDisplayName(data, room);
   if (visitorOnly)
     return picked.length > 0 && places.length > 1 ? (
       <aside
@@ -696,7 +702,7 @@ export function NativeExploreLayer({
                 setPicked([]);
               }}
             >
-              {room.number} · {projectPlaceDisplayName(data, room)}
+              {room.number} · {title(room)}
             </button>
           ))}
         </div>
@@ -759,7 +765,7 @@ export function NativeExploreLayer({
                       ].map((room) => (
                         <li key={room.key}>
                           {room.number || `Building ${room.building}`} ·{" "}
-                          {projectPlaceDisplayName(data, room)}
+                          {title(room)}
                           {room.access === "staff" ? " · Staff" : ""}
                         </li>
                       ))}
@@ -887,7 +893,7 @@ export function NativeExploreLayer({
                       aria-pressed={selected === r.key}
                       onClick={() => onPick(r.key)}
                     >
-                      {r.number} · {projectPlaceDisplayName(data, r)}
+                      {r.number} · {title(r)}
                       {regions.length > 1 ? ` · #${r.levelId}` : ""}
                     </button>
                   ))}

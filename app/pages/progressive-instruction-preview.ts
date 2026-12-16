@@ -1,8 +1,10 @@
+import { campusLevelName } from "../indoor-project/campus-link";
 import type { ProjectStep } from "~/indoor-project/navigation-steps";
 import type { ProgressiveScope } from "~/indoor-project/progressive-delivery";
 
 type PlaceScope = Pick<ProgressiveScope, "id" | "levelIds" | "building">;
 type NamedPlace = {
+  key?: string;
   number: string;
   name: string;
   building: string;
@@ -13,16 +15,31 @@ type FloorNames = {
   floors: readonly { levelIds: readonly number[]; name: string }[];
 };
 
+/** A pitched overview is still a flat drawing. Use the same surface as the
+ * floor for the route, its end markers and every unselected hallway. */
+export function showRouteHeights(
+  hasDetailedFloor: boolean,
+  mode: string,
+  nativeEnvelopes: boolean,
+) {
+  return (
+    hasDetailedFloor &&
+    (mode === "relative" || (mode === "3d" && nativeEnvelopes))
+  );
+}
+
 function normalizePlaceSearch(value: string) {
   return value.trim().toLowerCase().replaceAll(/\s+/g, " ");
 }
 
 /** Original native floor names distinguish levels grouped in one Main view. */
 export function progressivePlaceContext(
-  place: Pick<NamedPlace, "building" | "levelId">,
+  place: Pick<NamedPlace, "building" | "levelId" | "key">,
   names: FloorNames,
+  central = false,
 ) {
   const floor =
+    (central ? campusLevelName(place.levelId, place.key) : undefined) ??
     names.nativeLevels.find((level) => level.id === place.levelId)?.name ??
     names.floors.find((level) => level.levelIds.includes(place.levelId))
       ?.name ??
@@ -30,9 +47,13 @@ export function progressivePlaceContext(
   return `Building ${place.building} · ${floor}`;
 }
 
-export function progressivePlaceLabel(place: NamedPlace, names: FloorNames) {
+export function progressivePlaceLabel(
+  place: NamedPlace,
+  names: FloorNames,
+  central = false,
+) {
   const originalName = [place.number, place.name].filter(Boolean).join(" ");
-  return `${originalName} · ${progressivePlaceContext(place, names)}`;
+  return `${originalName} · ${progressivePlaceContext(place, names, central)}`;
 }
 
 /** Search only published place data. Exact room/name matches lead; original
@@ -41,6 +62,7 @@ export function progressivePlaceSearchMatches<T extends NamedPlace>(
   places: readonly T[],
   names: FloorNames,
   search: string,
+  central = false,
 ): T[] {
   const query = normalizePlaceSearch(search);
   if (!query) return [];
@@ -56,9 +78,14 @@ export function progressivePlaceSearchMatches<T extends NamedPlace>(
             ?.name ??
           "",
         searchable = normalizePlaceSearch(
-          [place.number, place.name, "Building", place.building, floor].join(
-            " ",
-          ),
+          [
+            place.number,
+            place.name,
+            "Building",
+            place.building,
+            floor,
+            central ? campusLevelName(place.levelId, place.key) : "",
+          ].join(" "),
         );
       if (!terms.every((term) => searchable.includes(term))) return;
       let rank = 6;
@@ -95,7 +122,9 @@ export function progressivePlaceScope<T extends PlaceScope>(
   );
 }
 
-/** Preview the checked step's destination floor and its corresponding anchor.
+/** Match the camera to the landing where this instruction is shown.
+ * A boarding instruction is anchored to the start. Original arrival
+ * instructions still use the destination position.
  * A display focus is never a new arrival or a route/policy certificate. */
 export function progressiveInstructionPreview<T extends PlaceScope>(
   scopes: readonly T[],
@@ -110,7 +139,7 @@ export function progressiveInstructionPreview<T extends PlaceScope>(
   );
   if (!scope) return;
   const position =
-    step.type === "floor-change"
+    step.type === "floor-change" && step.levelId !== step.fromLevel
       ? (step.arrivalPosition ?? step.position)
       : step.position;
   return {

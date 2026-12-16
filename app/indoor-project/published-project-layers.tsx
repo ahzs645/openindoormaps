@@ -21,6 +21,8 @@ import {
 } from "./heavy-worker-schedule";
 import type { PublishedProjectReceipt } from "./published-project";
 import { applyPublishedOverviewCirculationPaint } from "./published-circulation-paint";
+import { RouteOverlay } from "./campus-route-overlay";
+import { CampusGuides } from "./campus-guides";
 import { RampPlanLayer } from "./ramp-plan-layer";
 
 type MapProps = Parameters<typeof ProjectMapLayers>[0];
@@ -91,7 +93,7 @@ function PublishedLayers({
             heavyWorkerSchedule,
             name,
             new Worker(
-              new URL("./progressive-floor.worker.ts", import.meta.url),
+              new URL("progressive-floor.worker.ts", import.meta.url),
               { type: "module", name },
             ),
           );
@@ -275,7 +277,7 @@ function PublishedLayers({
           bounds.extend(coordinates as [number, number]);
         else for (const part of coordinates) extend(part);
       };
-      for (const feature of chosen.length
+      for (const feature of chosen.length > 0
         ? chosen
         : current.overview.geometry.features)
         if ("coordinates" in feature.geometry)
@@ -283,7 +285,7 @@ function PublishedLayers({
       if (!bounds.isEmpty())
         map.fitBounds(bounds, {
           padding: 55,
-          maxZoom: chosen.length ? 21 : 17.4,
+          maxZoom: chosen.length > 0 ? 21 : 17.4,
           duration: 300,
         });
     });
@@ -311,6 +313,30 @@ function PublishedLayers({
           shell={client!.shell}
           revealRooms={!props.overviewLocked}
         />
+        {props.network && props.centralStairs && (
+          <CampusGuides
+            key={String(!!props.overviewLocked)}
+            data={props.data}
+            levels={props.levelIds}
+            building={props.building}
+            route={props.route}
+            excluded={props.centralStairs}
+            measured={props.measured}
+            avoidLifts={props.avoidLifts}
+            physical={false}
+          />
+        )}
+        {props.centralStairs && props.route && (
+          <RouteOverlay
+            key={"central:" + String(!!props.overviewLocked)}
+            data={props.data}
+            route={props.route}
+            levels={props.levelIds}
+            three={false}
+            physicalHeights={false}
+            datumFeet={0}
+          />
+        )}
         <div className="project-published-loading" role="status">
           Preparing interactive room details… You can keep zooming.
         </div>

@@ -1,9 +1,29 @@
+import west from "~/campus-map/west-entrance.json";
 import { Building2, FileArchive, MapPin } from "lucide-react";
 import { Link } from "react-router-dom";
 import { locationCatalog } from "~/data/locations";
 import revitImports from "~/data/revit-imports";
 
 export default function WelcomePage() {
+  const centralPackage = import.meta.env.VITE_UNBC_CENTRAL_BUNDLE === "1";
+  const projectPath =
+    "/projects/indoor?package=" +
+    encodeURIComponent(
+      import.meta.env.BASE_URL + "data/unbc-full/project.json",
+    ) +
+    "&view=2d&central=walk&paths=1" +
+    (import.meta.env.VITE_UNBC_PROGRESSIVE === "1"
+      ? "&manifest=" +
+        encodeURIComponent(import.meta.env.BASE_URL + "data/unbc/manifest.json")
+      : "");
+  const westPath = (profile: "walk" | "nosteps") => {
+    const [pathname, query] = projectPath.split("?");
+    const values = new URLSearchParams(query);
+    values.set("from", west["07-179"]);
+    values.set("to", west["08-S101"]);
+    values.set("central", profile);
+    return pathname + "?" + values.toString();
+  };
   const locationEntries = locationCatalog;
   const hasLocations = locationEntries.length > 0;
   const revitImportEntries = Object.values(revitImports);
@@ -48,21 +68,61 @@ export default function WelcomePage() {
             {hasLocations ? "Revit Imports" : "Indoor projects"}
           </h2>
           <div className="flex flex-col gap-3">
-            {!hasLocations && (
+            {centralPackage && (
               <Link
-                aria-label="Find a place"
-                to="/projects/visitor?manifest=%2Fdata%2Funbc%2Fmanifest.json"
-                className="flex items-center gap-3 rounded-lg border border-border bg-card p-4 transition-colors hover:bg-secondary"
+                to={projectPath}
+                className="flex items-center gap-3 rounded-lg border border-teal-800 bg-teal-800 p-4 text-white hover:bg-teal-900"
               >
-                <MapPin className="size-5 text-sky-600 dark:text-sky-300" />
-                <span className="min-w-0">
-                  <span className="block font-medium">Find a place</span>
-                  <span className="block text-sm text-muted-foreground">
-                    Choose your start and destination · manual directions
+                <Building2 className="size-5 shrink-0" />
+                <span>
+                  <span className="block font-medium">
+                    UNBC · Central hallways
+                  </span>
+                  <span className="block text-sm text-teal-50">
+                    OpenIndoorMaps · 2D, 3D and directions
                   </span>
                 </span>
               </Link>
             )}
+            <Link
+              to="/projects/campus"
+              className="flex items-center gap-3 rounded-lg border border-teal-600 bg-card p-4 hover:bg-secondary"
+            >
+              <MapPin className="size-5 shrink-0 text-teal-700 dark:text-teal-300" />
+              <span>
+                <span className="block font-medium">
+                  UNBC · Four campus floors
+                </span>
+                <span className="block text-sm text-muted-foreground">
+                  Explore central hallways, stairs, ramps and lifts
+                </span>
+              </span>
+            </Link>
+            {!hasLocations &&
+              (!centralPackage ||
+                import.meta.env.VITE_UNBC_PROGRESSIVE === "1") && (
+                <Link
+                  aria-label="Find a place"
+                  to={
+                    centralPackage
+                      ? "/projects/visitor?manifest=" +
+                        encodeURIComponent(
+                          import.meta.env.BASE_URL + "data/unbc/manifest.json",
+                        ) +
+                        "&central=walk"
+                      : "/projects/visitor?manifest=%2Fdata%2Funbc%2Fmanifest.json"
+                  }
+                  className="flex items-center gap-3 rounded-lg border border-border bg-card p-4 transition-colors hover:bg-secondary"
+                >
+                  <MapPin className="size-5 text-sky-600 dark:text-sky-300" />
+                  <span className="min-w-0">
+                    <span className="block font-medium">Find a place</span>
+                    <span className="block text-sm text-muted-foreground">
+                      Choose your start and destination · manual directions
+                    </span>
+                  </span>
+                </Link>
+              )}
             <Link
               to="/projects/indoor"
               className="flex items-center gap-3 rounded-lg border border-border bg-card p-4 transition-colors hover:bg-secondary"
@@ -77,6 +137,28 @@ export default function WelcomePage() {
                 </span>
               </span>
             </Link>
+            {centralPackage && (
+              <section
+                aria-label="West entrance to Building 08"
+                className="rounded-lg border border-border bg-card px-4 py-3"
+              >
+                <h3 className="font-medium">Building 08 · West entrance</h3>
+                <p className="mt-0.5 text-sm text-muted-foreground">
+                  07-179 → 08-S101 · 1 m up on Floor 1
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {(["walk", "nosteps"] as const).map((mode) => (
+                    <Link
+                      key={mode}
+                      to={westPath(mode)}
+                      className="rounded-md border border-teal-700 px-4 py-2.5 text-sm font-medium text-teal-800 hover:bg-secondary dark:text-teal-200"
+                    >
+                      {mode === "walk" ? "Walking" : "Avoid stairs"}
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            )}
             {revitImportEntries.map((fixture) => (
               <Link
                 key={fixture.id}

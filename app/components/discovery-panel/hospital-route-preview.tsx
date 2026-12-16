@@ -1,5 +1,6 @@
 import {
   ArrowDownUp,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
@@ -52,12 +53,25 @@ export function HospitalInstructionIcon({
 }: {
   instruction: RouteInstruction;
 }) {
-  if (instruction.type === "floor-change")
+  if (instruction.type === "floor-change") {
+    if (
+      "pointsFeet" in instruction &&
+      Array.isArray(instruction.pointsFeet) &&
+      "levelId" in instruction &&
+      instruction.levelId === instruction.fromLevel &&
+      instruction.networkType !== "elevator"
+    ) {
+      const start = instruction.pointsFeet[0]?.[2],
+        end = instruction.pointsFeet.at(-1)?.[2];
+      if (Number.isFinite(start) && Number.isFinite(end) && start !== end)
+        return end > start ? <ArrowUp /> : <ArrowDown />;
+    }
     return instruction.networkType === "elevator" ? (
       <ElevatorIcon />
     ) : (
       <ArrowDownUp />
     );
+  }
   if (instruction.type === "building-change") return <DoorOpen />;
   if (instruction.type === "arrive") return <MapPin fill="currentColor" />;
   if (instruction.type === "depart") return <ArrowRight fill="currentColor" />;
@@ -98,13 +112,18 @@ interface PreviewProps {
   onBack: () => void;
   onStep: (index: number) => void;
   onPreview: () => void;
+  alternateRoute?: { label: string; onSelect: () => void };
 }
 
 function RouteOptions({
+  alternateRoute,
   isPreviewing,
   onPreview,
   onBack,
-}: Pick<PreviewProps, "isPreviewing" | "onPreview" | "onBack">) {
+}: Pick<
+  PreviewProps,
+  "isPreviewing" | "onPreview" | "onBack" | "alternateRoute"
+>) {
   const [open, setOpen] = useState(false);
   return (
     <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
@@ -140,6 +159,11 @@ function RouteOptions({
           )}
           {isPreviewing ? "Stop preview" : "Preview route"}
         </DropdownMenuItem>
+        {alternateRoute && (
+          <DropdownMenuItem onSelect={alternateRoute.onSelect}>
+            {alternateRoute.label}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={onBack}>Edit directions</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -218,6 +242,7 @@ function RouteProgress({
 }
 
 export default function HospitalRoutePreview({
+  alternateRoute,
   instructions,
   activeStep,
   summary,
@@ -258,6 +283,7 @@ export default function HospitalRoutePreview({
   );
   const options = (
     <RouteOptions
+      alternateRoute={alternateRoute}
       isPreviewing={isPreviewing}
       onPreview={onPreview}
       onBack={onBack}

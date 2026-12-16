@@ -1,13 +1,42 @@
+import {
+  selectTrip,
+  type PausedTrip,
+} from "../indoor-project/campus-selection";
+import { RouteOverlay } from "../indoor-project/campus-route-overlay";
+import { blankStyles } from "../indoor-project/campus-basemap";
+import {
+  useCampusOptions,
+  CampusNetworkPicker,
+} from "../indoor-project/campus-options";
+import {
+  matchesCampusSource,
+  campusProjectLink,
+  campusFloorChoices,
+  campusFloorForLevels,
+  campusScopeDetail,
+} from "../indoor-project/campus-link";
+import {
+  centralEndpoint,
+  centralProfileFromSearch,
+  centralStepInstructions,
+  routeCentral,
+} from "../indoor-project/central-routing";
+import { CampusReference } from "../indoor-project/campus-reference";
+import { CampusUpperHall } from "../indoor-project/campus-upper-hall";
+import { CampusGuides } from "../indoor-project/campus-guides";
+import {
+  campusFocusTargets,
+  campusReference,
+  campusVisitorRecords,
+  type CampusArrival,
+} from "../indoor-project/campus-hallways";
+import { useStairExclusions } from "../indoor-project/stair-exclusions";
+import { campusHostPath } from "../indoor-project/campus-host-link";
 import { isHorizontalCirculationAnnotation } from "~/indoor-project/horizontal-circulation-annotations";
 import { ProgressiveOverviewLayer as OverviewLayers } from "~/indoor-project/progressive-overview-layer";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import {
-  LngLatBounds,
-  type GeoJSONSource,
-  type StyleSpecification,
-} from "maplibre-gl";
-import type { FeatureCollection, Geometry } from "geojson";
+import { LngLatBounds } from "maplibre-gl";
 import {
   MapCanvas,
   MapControls,
@@ -34,6 +63,7 @@ import {
   progressivePlaceLabel,
   progressivePlaceScope,
   progressivePlaceSearchMatches,
+  showRouteHeights,
 } from "./progressive-instruction-preview";
 import { PublishedVisitorPlanLayer } from "~/indoor-project/published-visitor-plan-layer";
 import { emptyPreparedFloorSources } from "~/indoor-project/prepared-layer-lifetime";
@@ -58,7 +88,6 @@ import {
   visitorRouteFailureMessage,
 } from "~/indoor-project/visitor-route-state";
 import { PreparedProjectMapLayers } from "~/indoor-project/map-layers";
-import { nativeRampLayer } from "~/indoor-project/ramp-layer";
 import { NativeExploreLayer } from "~/indoor-project/native-explore-layer";
 import { registerVerifiedPreparedDisplay } from "~/indoor-project/floor-display-worker-bridge";
 import { DEFAULT_LABEL_SETTINGS } from "~/indoor-project/label-settings";
@@ -79,19 +108,6 @@ import type { ProjectStep } from "~/indoor-project/navigation-steps";
 import "./indoor-project.css";
 import "./progressive-visitor.css";
 
-const emptyStyle: StyleSpecification = {
-  version: 8,
-  glyphs: `${import.meta.env.BASE_URL}glyphs/{fontstack}/{range}.pbf`,
-  sources: {},
-  layers: [
-    {
-      id: "background",
-      type: "background",
-      paint: { "background-color": "#f4f3ef" },
-    },
-  ],
-};
-const blankStyles = { light: emptyStyle, dark: emptyStyle };
 const streetStyles = {
   light: "https://tiles.openfreemap.org/styles/bright",
   dark: "https://tiles.openfreemap.org/styles/bright",
@@ -129,7 +145,7 @@ function waitForWorkerSlot(ready: () => boolean, signal: AbortSignal) {
   });
 }
 type VisitorFocus =
-  | [number, number]
+  | { point: [number, number]; kind: "place" | "instruction" }
   | { scope: string; routeBounds: LngLatBounds };
 
 function Camera({
@@ -179,8 +195,19 @@ function Camera({
   }, [map, isLoaded, three]);
   useEffect(() => {
     if (!mapReady(map, isLoaded) || !focus) return;
-    if (Array.isArray(focus)) {
-      map.easeTo({ center: focus, zoom: 20, duration: 300 });
+    if ("point" in focus) {
+      // Keep a searched place clear of the controls on a phone. A boarding
+      // instruction needs the actual zoom centre so zooming into a short
+      // flight in either direction keeps the opposite landing in view.
+      const width = map.getCanvas().clientWidth;
+      const dx =
+        focus.kind === "place" && width < 600 ? -Math.min(36, width * 0.12) : 0;
+      map.easeTo({
+        center: focus.point,
+        zoom: 20,
+        duration: 300,
+        offset: [dx, 0],
+      });
     } else if (focus.scope === scopeKey) {
       const canvas = map.getCanvas();
       const padding = Math.min(
@@ -196,82 +223,8 @@ function Camera({
   }, [map, isLoaded, focus, scopeKey]);
   return null;
 }
-function RouteOverlay({
-  data,
-  route,
-  levels,
-  three,
-  physicalHeights,
-  datumFeet,
-}: {
-  data: IndoorDataset;
-  route: ProjectRoute | null;
-  levels: number[];
-  three: boolean;
-  physicalHeights: boolean;
-  datumFeet: number;
-}) {
-  const { map, isLoaded } = useMap();
-  useEffect(() => {
-    if (!mapReady(map, isLoaded)) return;
-    const id = "project-visitor-route";
-    if (three && physicalHeights && route) {
-      // Reuse the established round ribbon and source endpoint heights. This
-      // route-only dataset carries no ramp bodies and confers no route policy.
-      const layer = nativeRampLayer(
-        data,
-        levels,
-        "all",
-        true,
-        false,
-        route,
-        false,
-        true,
-        { physicalHeights: true, datumFeet },
-      );
-      const routeId = `${id}-3d`;
-      map.addLayer({ ...layer, id: routeId });
-      return () => {
-        if (map.getStyle() && map.getLayer(routeId)) map.removeLayer(routeId);
-      };
-    }
-    const geometry: FeatureCollection<Geometry> = {
-      type: "FeatureCollection",
-      features: (route?.paths ?? [])
-        .filter((p) => p.levelIds.some((id) => levels.includes(id)))
-        .map((path) => ({
-          type: "Feature",
-          properties: {},
-          geometry: {
-            type: "LineString",
-            coordinates: path.pointsFeet.map((point) =>
-              geographicPoint(data, point),
-            ),
-          },
-        })),
-    };
-    const existing = map.getSource(id) as GeoJSONSource | undefined;
-    if (existing) existing.setData(geometry);
-    else {
-      map.addSource(id, { type: "geojson", data: geometry, tolerance: 0 });
-      map.addLayer({
-        id,
-        type: "line",
-        source: id,
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#38b5eb", "line-width": 5 },
-      });
-    }
-    map.moveLayer(id);
-    return () => {
-      if (!map.getStyle()) return;
-      if (map.getLayer(id)) map.removeLayer(id);
-      if (map.getSource(id)) map.removeSource(id);
-    };
-  }, [map, isLoaded, data, route, levels, three, physicalHeights, datumFeet]);
-  return null;
-}
 function DetailedLayers({
+  central,
   shell,
   current,
   relative,
@@ -279,6 +232,7 @@ function DetailedLayers({
   selected,
   onPick,
 }: {
+  central: boolean;
   shell: ProgressiveShell;
   current: VisitorScopeView;
   relative: boolean;
@@ -325,11 +279,12 @@ function DetailedLayers({
     () => ({
       ...shell.display,
       ...current.context!,
+      central,
       visitorLabels: three
         ? display.preparedFloor.presentation.display.labels
         : current.context!.visitorLabels,
     }),
-    [shell.display, current.context, display, three],
+    [shell.display, current.context, display, three, central],
   );
   useMemo(
     () =>
@@ -377,6 +332,7 @@ function DetailedLayers({
       />
       {!three && nativeDisplay && (
         <NativeExploreLayer
+          central={central}
           visitorOnly
           data={data}
           levelIds={current.scope.levelIds}
@@ -388,6 +344,81 @@ function DetailedLayers({
         />
       )}
     </>
+  );
+}
+
+type VisitorPlace = ProgressiveShell["records"][number];
+function supportsCampus(client: ProgressiveVisitorClient | undefined) {
+  return (
+    matchesCampusSource(client?.shell.source) &&
+    matchesCampusSource(client?.manifest.provenance.source)
+  );
+}
+function campusEndpoint(
+  place: VisitorPlace | undefined,
+): place is VisitorPlace {
+  return (
+    !!place &&
+    !visitorEndpointUnavailableReason(place, "pathway") &&
+    centralEndpoint(place)
+  );
+}
+
+function DoorChoice({
+  place,
+  options,
+  onPick,
+  onCancel,
+}: {
+  place: string;
+  options: CampusArrival[];
+  onPick: (item: CampusArrival) => void;
+  onCancel: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      onCancel={onCancel}
+      aria-labelledby="arrival-title"
+      aria-describedby="arrival-info"
+      className="visitor-place-card"
+      style={{
+        margin: "auto",
+        width: "min(320px, calc(100% - 32px))",
+        padding: 18,
+        color: "inherit",
+        boxShadow: "0 8px 30px #132c4033",
+      }}
+    >
+      <p id="arrival-title">
+        <strong>View a door for {place}</strong>
+      </p>
+      <p id="arrival-info">
+        Choose a door to see its hallway approach. Directions select a door
+        separately.
+      </p>
+      <div className="visitor-search">
+        {options.map((item) => (
+          <button
+            type="button"
+            className="visitor-endpoint-focus"
+            key={item.door}
+            onClick={() => onPick(item)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      <button type="button" onClick={onCancel}>
+        Cancel
+      </button>
+    </dialog>
   );
 }
 
@@ -427,6 +458,10 @@ export default function ProgressiveVisitorPage() {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState("");
   const [focus, setFocus] = useState<VisitorFocus>();
+  const [doorChoice, setDoorChoice] = useState<{
+    place: VisitorPlace;
+    options: CampusArrival[];
+  }>();
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const directionsRef = useRef<HTMLDetailsElement>(null);
@@ -436,14 +471,26 @@ export default function ProgressiveVisitorPage() {
   const startRef = useRef<HTMLSelectElement>(null);
   const endRef = useRef<HTMLSelectElement>(null);
   const [profile, setProfile] = useState<"public" | "accessible">("public");
+  const [showGuides, setShowGuides] = useState(true);
+  const [central, setCentral] = useState(() =>
+    centralProfileFromSearch(routeSearch()),
+  );
+  const compatibleCampus = supportsCampus(client);
+  const campus = useCampusOptions(
+    compatibleCampus ? client?.shell.source : undefined,
+  );
+  const useCentral = compatibleCampus && central !== null;
   const [allowOtherRoomTransit, setAllowOtherRoomTransit] = useState(false);
   const [calculating, setCalculating] = useState(false);
   const [route, setRoute] = useState<ProjectRoute | null>(null);
   const [steps, setSteps] = useState<ProjectStep[]>([]);
   const [activeStep, setActiveStep] = useState(0);
-  const [routeSummary, setRouteSummary] = useState<ProgressiveRouteSummary>({
+  const [routeSummary, setRouteSummary] = useState<
+    ProgressiveRouteSummary & { campusWarnings?: string[] }
+  >({
     transitPlaces: [],
   });
+  const campusWarnings = routeSummary.campusWarnings ?? [];
   const [routeMessage, setRouteMessage] = useState("");
   const routes = useMemo(
     () =>
@@ -533,13 +580,21 @@ export default function ProgressiveVisitorPage() {
         const scope = next.manifest.scopes.find(
           (entry) => entry.id === next.manifest.defaultScopeId,
         )!;
-        setScopeId(scope.id);
-        setCurrent({ scope, overview: next.initialOverview });
         setZoom(17);
         const link = new URLSearchParams(routeSearch());
+        const linkedCentral = supportsCampus(next)
+          ? centralProfileFromSearch(routeSearch())
+          : null;
+        setCentral(linkedCentral);
+        const linkedRecords = linkedCentral
+          ? campusVisitorRecords(next.shell)
+          : next.shell.records;
+        const unavailable = link.has("central") && linkedCentral === null;
         const endpoint = (name: string) => {
+          if (unavailable) return "";
           const key = link.get(name) ?? "";
-          const place = next.shell.records.find((record) => record.key === key);
+          const place = linkedRecords.find((record) => record.key === key);
+          if (linkedCentral !== null) return campusEndpoint(place) ? key : "";
           return place &&
             (!isHorizontalCirculationAnnotation(next.shell, place) ||
               (name === "from" &&
@@ -551,15 +606,32 @@ export default function ProgressiveVisitorPage() {
         };
         const linkedStart = endpoint("from");
         const linkedEnd = endpoint("to");
+        const initialLevel = linkedRecords.find(
+          (record) => record.key === (linkedStart || linkedEnd),
+        )?.levelId;
+        const opening =
+          linkedCentral === null
+            ? scope
+            : (campusFloorChoices(next.manifest.scopes, initialLevel)
+                .preferred ?? scope);
+        setScopeId(opening.id);
+        if (opening.id === scope.id)
+          setCurrent({ scope, overview: next.initialOverview });
         setStart(linkedStart);
         setEnd(linkedEnd);
-        setAllowOtherRoomTransit(link.get("roomTransit") === "1");
+        setAllowOtherRoomTransit(
+          !link.has("central") && link.get("roomTransit") === "1",
+        );
         setProfile(
           link.get("profile") === "accessible" || link.get("accessible") === "1"
             ? "accessible"
             : "public",
         );
-        if (
+        if (unavailable)
+          setRouteMessage(
+            "This map or profile cannot open the campus journey. Choose a supported route preference and select both places again.",
+          );
+        else if (
           (link.get("from") && !linkedStart) ||
           (link.get("to") && !linkedEnd)
         )
@@ -590,18 +662,25 @@ export default function ProgressiveVisitorPage() {
     if (!client) return;
     const next = new URL(
       projectRouteLinkUrl(
-        { start, end, mode: profile, allowOtherRoomTransit },
+        {
+          start,
+          end,
+          mode: profile,
+          allowOtherRoomTransit: !useCentral && allowOtherRoomTransit,
+        },
         location.href,
       ),
     );
     const search = new URLSearchParams(routeSearch(next.href));
     search.set("manifest", client.manifestUrl);
+    if (useCentral) search.set("central", central);
+    else search.delete("central");
     if (next.hash.startsWith("#/"))
       next.hash = `${next.hash.split("?")[0]}?${search}`;
     else next.search = search.toString();
     if (next.href !== location.href)
       history.replaceState(history.state, "", next.href);
-  }, [client, start, end, profile, allowOtherRoomTransit]);
+  }, [client, start, end, profile, allowOtherRoomTransit, central, useCentral]);
   useEffect(
     () => () => {
       client?.close();
@@ -628,6 +707,13 @@ export default function ProgressiveVisitorPage() {
     setMapChoices([]);
     setMapNotice("");
   }, [scopeKey, mode, locked]);
+  const floorChoices =
+    useCentral && client ? campusFloorChoices(client.manifest.scopes) : null;
+  // Fallback after a floor change must follow the same order as the picker.
+  // progressivePlaceScope still keeps an explicitly selected compatible view.
+  const navigationScopes = floorChoices
+    ? [...floorChoices.main, ...floorChoices.other]
+    : (client?.manifest.scopes ?? []);
   const selectedScope = client?.manifest.scopes.find(
     (scope) => scope.id === scopeId,
   );
@@ -658,6 +744,11 @@ export default function ProgressiveVisitorPage() {
     !!current?.display &&
     !!current.context &&
     (!planWanted || currentPlan?.status === "missing");
+  const physicalPaths = showRouteHeights(
+    showLegacyDetail,
+    mode,
+    !!client?.shell.display.nativeIndoorEnvelopes,
+  );
   useEffect(() => {
     if (!client || !selectedScope || !planWanted) return;
     const controller = new AbortController();
@@ -776,7 +867,7 @@ export default function ProgressiveVisitorPage() {
   // Once a visitor picks a start or destination (or opens a directions link),
   // prepare it in the background so Calculate mostly waits for the route
   // itself. The warmup yields to floor preparation and never runs twice.
-  const routeIntent = !!(start || end);
+  const routeIntent = !useCentral && !!(start || end);
   useEffect(() => {
     if (!client || !routeIntent) return;
     const warmup = scheduleRouteWarmup(
@@ -810,23 +901,36 @@ export default function ProgressiveVisitorPage() {
     );
     return () => warmup.dispose();
   }, [client, routeIntent, routes]);
+  const campusRecords = useMemo(
+    () =>
+      client && compatibleCampus ? campusVisitorRecords(client.shell) : [],
+    [client, compatibleCampus],
+  );
+  const records = useCentral ? campusRecords : client?.shell.records;
   const roomPlaces = useMemo(
     () =>
-      client?.shell.records.filter(
-        (record) => !isHorizontalCirculationAnnotation(client.shell, record),
-      ) ?? [],
-    [client],
+      client && records
+        ? records.filter(
+            (record) =>
+              (useCentral &&
+                ((record.access !== "staff" && campusReference(record.key)) ||
+                  campusEndpoint(record))) ||
+              !isHorizontalCirculationAnnotation(client.shell, record),
+          )
+        : [],
+    [client, records, useCentral],
   );
   const matches = client
-    ? progressivePlaceSearchMatches(roomPlaces, client.shell, search)
+    ? progressivePlaceSearchMatches(
+        roomPlaces,
+        client.shell,
+        search,
+        useCentral,
+      )
     : [];
-  const selectedPlace = client?.shell.records.find(
-    (record) => record.key === selected,
-  );
-  const startPlace = client?.shell.records.find(
-    (record) => record.key === start,
-  );
-  const endPlace = client?.shell.records.find((record) => record.key === end);
+  const selectedPlace = records?.find((record) => record.key === selected);
+  const startPlace = records?.find((record) => record.key === start);
+  const endPlace = records?.find((record) => record.key === end);
   const unknownAccessEndpointRoles = [
     ...(startPlace?.access === "unknown" ? ["starting place"] : []),
     ...(endPlace?.access === "unknown" ? ["destination"] : []),
@@ -854,7 +958,7 @@ export default function ProgressiveVisitorPage() {
     offlineDownloadLabel = "Resume map download";
     offlineStatusText = `Download paused. ${offline.completedAssets} / ${offline.totalAssets} map files saved. Resume to finish offline setup.`;
   }
-  const mapChoicePlaces = (client?.shell.records ?? []).filter((record) =>
+  const mapChoicePlaces = (records ?? []).filter((record) =>
     mapChoices.includes(record.key),
   );
   const pickPlanPlaces = useCallback(
@@ -862,7 +966,12 @@ export default function ProgressiveVisitorPage() {
       setMapNotice("");
       const places = keys.filter((key) =>
         roomPlaces.some(
-          (record) => record.key === key && !isVisitorHallway(record),
+          (record) =>
+            record.key === key &&
+            ((useCentral &&
+              ((record.access !== "staff" && campusReference(record.key)) ||
+                campusEndpoint(record))) ||
+              !isVisitorHallway(record)),
         ),
       );
       if (places.length === 1) {
@@ -870,20 +979,126 @@ export default function ProgressiveVisitorPage() {
         setMapChoices([]);
       } else setMapChoices(places);
     },
-    [roomPlaces],
+    [roomPlaces, useCentral],
   );
-  const selectedUnavailable = selectedPlace
-    ? client && isHorizontalCirculationAnnotation(client.shell, selectedPlace)
-      ? "This label identifies a shared passage."
-      : visitorEndpointUnavailableReason(selectedPlace, "pathway")
+  let selectedUnavailable = selectedPlace
+    ? visitorEndpointUnavailableReason(selectedPlace, "pathway")
     : undefined;
+  if (selectedPlace && !selectedUnavailable) {
+    if (useCentral && !centralEndpoint(selectedPlace))
+      selectedUnavailable =
+        "No public campus stop is available for this place.";
+    else if (
+      !useCentral &&
+      client &&
+      isHorizontalCirculationAnnotation(client.shell, selectedPlace)
+    )
+      selectedUnavailable = "This label identifies a shared passage.";
+  }
   const endpointPlaces = useMemo(
     () =>
-      roomPlaces.filter(
-        (record) => !visitorEndpointUnavailableReason(record, "pathway"),
+      roomPlaces.filter((record) =>
+        useCentral
+          ? campusEndpoint(record)
+          : !visitorEndpointUnavailableReason(record, "pathway"),
       ),
-    [roomPlaces],
+    [roomPlaces, useCentral],
   );
+  const pausedTrip = useRef<PausedTrip>();
+  const changeNetwork = (requested: typeof central) => {
+    if (!client || !compatibleCampus || central === requested) return;
+    resetDirections();
+    const result = selectTrip(
+      client,
+      { start, end },
+      { central, next: requested, mode: profile },
+      (key) => {
+        const place = (requested ? campusRecords : client.shell.records).find(
+          (r) => r.key === key,
+        );
+        return requested === null
+          ? !!place &&
+              !isHorizontalCirculationAnnotation(client.shell, place) &&
+              !visitorEndpointUnavailableReason(place, "pathway")
+          : campusEndpoint(place);
+      },
+      pausedTrip.current,
+    );
+    pausedTrip.current = result.save;
+    if (central === null && result.next !== null && selectedScope) {
+      const untouched =
+        !shownScope && !selected && scopeId === client.manifest.defaultScopeId;
+      const origin = untouched
+        ? campusRecords.find((r) => r.key === (result.start || result.end))
+        : undefined;
+      // A fresh central visit starts on the journey's floor or Floor 1.
+      // Keep an explicitly chosen basement, reference or other storey.
+      const preferred = campusFloorChoices(
+        client.manifest.scopes,
+        untouched ? origin?.levelId : selectedScope.levelIds[0],
+      ).preferred;
+      if (preferred && preferred.id !== scopeId) {
+        setScopeId(preferred.id);
+        if (!untouched) showScope(preferred.id);
+      }
+    }
+    setCentral(result.next);
+    setProfile(result.mode);
+    setStart(result.start);
+    setEnd(result.end);
+    setRouteMessage(result.notice);
+  };
+  const openCampus = () => {
+    const mode = central ?? profile;
+    if (start || end) campus.open({ from: start, to: end, mode });
+    else if (
+      selectedPlace &&
+      selectedPlace.access !== "staff" &&
+      campusProjectLink(client?.shell.source, {
+        place: selectedPlace.key,
+        mode,
+      })
+    )
+      campus.open({ place: selectedPlace.key, mode });
+    else campus.open({ levelIds: selectedScope?.levelIds, mode });
+  };
+  const networkPicker = compatibleCampus ? (
+    <div className="campus-controls">
+      <CampusNetworkPicker
+        profile={central}
+        onChange={changeNetwork}
+        filters={campus.filters}
+        onFilters={(next) => {
+          resetDirections();
+          campus.changeFilters(next);
+        }}
+        onOpen={openCampus}
+        fallbackMode={profile}
+      />
+      {useCentral && (
+        <>
+          <label className="campus-guides-check">
+            <input
+              type="checkbox"
+              checked={showGuides}
+              onChange={(e) => setShowGuides(e.target.checked)}
+            />{" "}
+            Show central hallway paths
+          </label>
+          {showGuides && (
+            <div
+              className="campus-line-key"
+              aria-label="Central hallway legend"
+            >
+              <span>Hallway</span>
+              <span>Door approach</span>
+              <span>Check access</span>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  ) : null;
   const selectEndpoint = (target: "start" | "end") => {
     if (!selectedPlace || selectedUnavailable) return;
     resetDirections();
@@ -893,16 +1108,11 @@ export default function ProgressiveVisitorPage() {
     (target === "start" ? endRef : startRef).current?.focus();
   };
   const scopeForPlace = (levelId: number, building: string) => {
-    return progressivePlaceScope(
-      client?.manifest.scopes ?? [],
-      scopeId,
-      levelId,
-      building,
-    );
+    return progressivePlaceScope(navigationScopes, scopeId, levelId, building);
   };
   const focusInstruction = (step: ProjectStep) => {
     const preview = progressiveInstructionPreview(
-      client?.manifest.scopes ?? [],
+      navigationScopes,
       scopeId,
       step,
     );
@@ -916,7 +1126,11 @@ export default function ProgressiveVisitorPage() {
     setMapNotice("");
     if (preview.scope.id !== scopeId) setScopeId(preview.scope.id);
     showScope(preview.scope.id);
-    setFocus(preview.position);
+    setFocus(
+      preview.position
+        ? { point: preview.position, kind: "instruction" }
+        : undefined,
+    );
   };
   const previewStep = (index: number) => {
     const step = steps[index];
@@ -924,23 +1138,44 @@ export default function ProgressiveVisitorPage() {
     setActiveStep(index);
     focusInstruction(step);
   };
-  const locate = (key: string) => {
-    const record = client?.shell.records.find((entry) => entry.key === key);
+  const focusTargets = (place?: VisitorPlace): CampusArrival[] => {
+    if (!place) return [];
+    return campusFocusTargets(
+      place,
+      useCentral && routeData && campusEndpoint(place) ? routeData : undefined,
+    );
+  };
+  const locate = (key: string, door?: number | null) => {
+    const record = records?.find((entry) => entry.key === key);
     if (!record || !client) return;
-    const scope = scopeForPlace(record.levelId, record.building);
+    const options = focusTargets(record);
+    if (options.length > 1 && door == null) {
+      setDoorChoice({ place: record, options });
+      return;
+    }
+    const target =
+      door == null ? options[0] : options.find((o) => o.door === door);
+    if (door != null && !target) return;
+    const scope = scopeForPlace(
+      target?.levelId ?? record.levelId,
+      record.building,
+    );
     if (!scope) {
       setError("This floor is not available in this map publication.");
       return;
     }
     setScopeId(scope.id);
     showScope(scope.id);
-    setMapNotice("");
+    setMapNotice(
+      target?.label
+        ? record.number + " · " + target.label + " · Hallway approach"
+        : "",
+    );
     setSelected(key);
     setMapChoices([]);
+    const point = target?.position;
     setFocus(
-      record.geographic
-        ? [record.geographic[0], record.geographic[1]]
-        : undefined,
+      point ? { point: [point[0], point[1]], kind: "place" } : undefined,
     );
     setSearch("");
   };
@@ -1016,10 +1251,10 @@ export default function ProgressiveVisitorPage() {
         if (
           scope &&
           routeData &&
-          paths.length &&
+          paths.length > 0 &&
           paths.every(
             (p) =>
-              p.levelIds.length &&
+              p.levelIds.length > 0 &&
               p.levelIds.every((level) => level === startPlace!.levelId),
           )
         ) {
@@ -1047,6 +1282,100 @@ export default function ProgressiveVisitorPage() {
         requestedMap === mapEpoch.current
       )
         setCalculating(false);
+    }
+  };
+  // Predict a route in the campus model without touching the native graph,
+  // route worker, prepared display or publication manifest.
+  const calculateCampus = async () => {
+    if (!useCentral || !routeData || !client || !start || !end) return;
+    resetDirections();
+    if (sameRoutePlace(start, end)) {
+      setRouteMessage(
+        "Departure and destination are the same place. Choose another destination.",
+      );
+      return;
+    }
+    if (!campusEndpoint(startPlace) || !campusEndpoint(endPlace)) {
+      setRouteMessage("Choose two places with public campus stops.");
+      return;
+    }
+    const requestEpoch = routeEpoch.current;
+    const requestedMap = mapEpoch.current;
+    const controller = new AbortController();
+    routeWaiting.current = controller;
+    const stale = () =>
+      controller.signal.aborted ||
+      requestEpoch !== routeEpoch.current ||
+      requestedMap !== mapEpoch.current;
+    setCalculating(true);
+    setRouteMessage("Checking the campus route…");
+    try {
+      const result = await routeCentral(
+        routeData,
+        start,
+        end,
+        central,
+        excludedStairs,
+        controller.signal,
+        campus.filters,
+      );
+      if (stale()) return;
+      setRouteSummary({ transitPlaces: [], campusWarnings: result.warnings });
+      const journey = result.route;
+      if (!journey) {
+        setRouteMessage(
+          result.error ?? "No campus route meets these settings.",
+        );
+        return;
+      }
+      const label = (record: VisitorPlace) =>
+        [record.number, record.name].filter(Boolean).join(" · ") || record.key;
+      const instructions = centralStepInstructions(
+        routeData,
+        journey,
+        label(startPlace),
+        label(endPlace),
+      );
+      setRoute(journey);
+      setSteps(instructions);
+      setRouteMessage(
+        "Campus model · " + journey.distanceMetres.toFixed(1) + " m",
+      );
+      if (journeyRef.current) journeyRef.current.open = false;
+      setSelected("");
+      setMapChoices([]);
+      setSearch("");
+      // Use the resolved stop plane. The number 04-124 is recorded at the
+      // lower level while its actual rotunda arrival is on the raised slab.
+      const first = instructions[0] ?? startPlace;
+      const scope = scopeForPlace(first.levelId, first.building);
+      const paths = journey.paths;
+      if (
+        scope &&
+        paths.length > 0 &&
+        paths.every(
+          (path) =>
+            path.levelIds.length > 0 &&
+            path.levelIds.every((id) => scope.levelIds.includes(id)),
+        )
+      ) {
+        const bounds = new LngLatBounds();
+        for (const path of paths)
+          for (const point of path.pointsFeet)
+            bounds.extend(geographicPoint(routeData, point));
+        if (!bounds.isEmpty()) {
+          setScopeId(scope.id);
+          showScope(scope.id);
+          setFocus({ scope: scope.id, routeBounds: bounds });
+          return;
+        }
+      }
+      if (instructions[0]) focusInstruction(instructions[0]);
+      else locate(start);
+    } catch (error) {
+      if (!isAbort(error) && !stale()) setRouteMessage(message(error));
+    } finally {
+      if (!stale()) setCalculating(false);
     }
   };
   const fullDownload = async () => {
@@ -1126,16 +1455,13 @@ export default function ProgressiveVisitorPage() {
         : undefined,
     [shell],
   );
+  const { ids: excludedStairs } = useStairExclusions(routeData);
   const legacyLoadingMessage = current
     ? "Preparing interactive room details… You can keep zooming."
     : "Loading map…";
   const instruction = steps[activeStep];
   const instructionPreview = instruction
-    ? progressiveInstructionPreview(
-        client?.manifest.scopes ?? [],
-        scopeId,
-        instruction,
-      )
+    ? progressiveInstructionPreview(navigationScopes, scopeId, instruction)
     : undefined;
   let instructionWarning =
     "Check permission to pass through rooms on this route.";
@@ -1159,6 +1485,18 @@ export default function ProgressiveVisitorPage() {
 
   return (
     <main className="progressive-visitor">
+      {campus.dialog}
+      {doorChoice && useCentral && (
+        <DoorChoice
+          place={doorChoice.place.number}
+          options={doorChoice.options}
+          onPick={(item) => {
+            setDoorChoice(undefined);
+            locate(doorChoice.place.key, item.door);
+          }}
+          onCancel={() => setDoorChoice(undefined)}
+        />
+      )}
       <header>
         <h1>UNBC campus map</h1>
         {configuredMap && (
@@ -1176,11 +1514,35 @@ export default function ProgressiveVisitorPage() {
           <summary>Map tools</summary>
           <div className="visitor-map-tool-content">
             <Link to="/projects/indoor">Indoor maps</Link>
-            <a
-              href={`${import.meta.env.BASE_URL}index.html#/projects/indoor?package=%2Fdata%2Funbc-full%2Fproject.json&manifest=%2Fdata%2Funbc%2Fmanifest.json&view=2d`}
-            >
-              Full OpenIndoorMaps
-            </a>
+            {!client && <Link to="/projects/campus">Four campus floors</Link>}
+            {networkPicker}
+            {import.meta.env.VITE_UNBC_CENTRAL_BUNDLE === "1" ? (
+              <Link
+                to={campusHostPath(
+                  "indoor",
+                  import.meta.env.BASE_URL,
+                  compatibleCampus
+                    ? {
+                        source: client?.shell.source,
+                        start,
+                        end,
+                        mode: profile,
+                        central,
+                      }
+                    : undefined,
+                  import.meta.env.VITE_UNBC_PROGRESSIVE === "1" ||
+                    compatibleCampus,
+                )}
+              >
+                Full OpenIndoorMaps
+              </Link>
+            ) : (
+              <a
+                href={`${import.meta.env.BASE_URL}index.html#/projects/indoor?package=%2Fdata%2Funbc-full%2Fproject.json&manifest=%2Fdata%2Funbc%2Fmanifest.json&view=2d`}
+              >
+                Full OpenIndoorMaps
+              </a>
+            )}
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -1256,11 +1618,22 @@ export default function ProgressiveVisitorPage() {
                   setFocus(undefined);
                 }}
               >
-                {client.manifest.scopes.map((scope) => (
+                {(floorChoices?.main ?? client.manifest.scopes).map((scope) => (
                   <option value={scope.id} key={scope.id}>
-                    {scope.label}
+                    {floorChoices
+                      ? "Floor " + campusFloorForLevels(scope.levelIds)
+                      : scope.label}
                   </option>
                 ))}
+                {floorChoices && floorChoices.other.length > 0 && (
+                  <optgroup label="More levels">
+                    {floorChoices.other.map((scope) => (
+                      <option value={scope.id} key={scope.id}>
+                        {campusScopeDetail(scope.levelIds, scope.label)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </label>
             <label>
@@ -1313,7 +1686,7 @@ export default function ProgressiveVisitorPage() {
                 {matches.map((record) => (
                   <li key={record.key}>
                     <button onClick={() => locate(record.key)}>
-                      {progressivePlaceLabel(record, client.shell)}
+                      {progressivePlaceLabel(record, client.shell, useCentral)}
                     </button>
                   </li>
                 ))}
@@ -1336,11 +1709,26 @@ export default function ProgressiveVisitorPage() {
                   className="visitor-place-context"
                   data-testid="selected-place-context"
                 >
-                  {progressivePlaceContext(selectedPlace, client.shell)}
+                  {progressivePlaceContext(
+                    selectedPlace,
+                    client.shell,
+                    useCentral,
+                  )}
                 </p>
-                {selectedUnavailable ? (
-                  <p>{selectedUnavailable}</p>
-                ) : (
+                {useCentral && (
+                  <CampusReference
+                    selected={selectedPlace}
+                    records={endpointPlaces}
+                    onView={(record) => locate(record.key)}
+                  />
+                )}
+                {selectedUnavailable &&
+                  !(
+                    useCentral &&
+                    selectedPlace.access !== "staff" &&
+                    campusReference(selectedPlace.key)
+                  ) && <p>{selectedUnavailable}</p>}
+                {!selectedUnavailable && (
                   <div className="visitor-place-actions">
                     <button onClick={() => selectEndpoint("start")}>
                       Start here
@@ -1362,7 +1750,11 @@ export default function ProgressiveVisitorPage() {
                   {mapChoicePlaces.map((record) => (
                     <li key={record.key}>
                       <button onClick={() => locate(record.key)}>
-                        {progressivePlaceLabel(record, client.shell)}
+                        {progressivePlaceLabel(
+                          record,
+                          client.shell,
+                          useCentral,
+                        )}
                       </button>
                     </li>
                   ))}
@@ -1391,7 +1783,11 @@ export default function ProgressiveVisitorPage() {
                       data-level-id={instruction.levelId}
                       data-building={instruction.building}
                     >
-                      {progressivePlaceContext(instruction, client.shell)}
+                      {progressivePlaceContext(
+                        instruction,
+                        client.shell,
+                        useCentral,
+                      )}
                     </p>
                     <div className="visitor-current-instruction">
                       <span aria-hidden="true">
@@ -1430,6 +1826,16 @@ export default function ProgressiveVisitorPage() {
                       Next
                     </button>
                   </div>
+                  {useCentral && (
+                    <p
+                      className="visitor-preview-warning"
+                      data-testid="campus-route-note"
+                    >
+                      Campus model. Verify access on site.
+                      {central !== "walk" &&
+                        " This filter cannot certify step-free access."}
+                    </p>
+                  )}
                   {route &&
                     (route.unknownAccessAreas.length > 0 ||
                       route.unknownAccessibilityEdges > 0 ||
@@ -1486,25 +1892,48 @@ export default function ProgressiveVisitorPage() {
                     }}
                   >
                     {<option value="">Choose starting place</option>}
-                    {startPlace &&
+                    {!useCentral &&
+                      startPlace &&
                       isHorizontalCirculationAnnotation(
                         client.shell,
                         startPlace,
                       ) && (
                         <option value={startPlace.key}>
-                          {progressivePlaceLabel(startPlace, client.shell)}
+                          {progressivePlaceLabel(
+                            startPlace,
+                            client.shell,
+                            useCentral,
+                          )}
                         </option>
                       )}
                     {endpointPlaces.map((record) => (
                       <option key={record.key} value={record.key}>
-                        {progressivePlaceLabel(record, client.shell)}
+                        {progressivePlaceLabel(
+                          record,
+                          client.shell,
+                          useCentral,
+                        )}
                       </option>
                     ))}
                   </select>
+                  {useCentral && startPlace && (
+                    <small
+                      aria-hidden="true"
+                      className="visitor-place-context"
+                      data-testid="journey-start-floor"
+                      style={{ display: "block", overflowWrap: "anywhere" }}
+                    >
+                      {progressivePlaceContext(
+                        startPlace,
+                        client.shell,
+                        useCentral,
+                      )}
+                    </small>
+                  )}
                 </label>
                 <button
                   className="visitor-endpoint-focus"
-                  disabled={!startPlace?.geographic || loading}
+                  disabled={focusTargets(startPlace).length === 0 || loading}
                   onClick={() => locate(start)}
                 >
                   Show start on map
@@ -1523,14 +1952,32 @@ export default function ProgressiveVisitorPage() {
                     <option value="">Choose destination</option>
                     {endpointPlaces.map((record) => (
                       <option key={record.key} value={record.key}>
-                        {progressivePlaceLabel(record, client.shell)}
+                        {progressivePlaceLabel(
+                          record,
+                          client.shell,
+                          useCentral,
+                        )}
                       </option>
                     ))}
                   </select>
+                  {useCentral && endPlace && (
+                    <small
+                      aria-hidden="true"
+                      className="visitor-place-context"
+                      data-testid="journey-end-floor"
+                      style={{ display: "block", overflowWrap: "anywhere" }}
+                    >
+                      {progressivePlaceContext(
+                        endPlace,
+                        client.shell,
+                        useCentral,
+                      )}
+                    </small>
+                  )}
                 </label>
                 <button
                   className="visitor-endpoint-focus"
-                  disabled={!endPlace?.geographic || loading}
+                  disabled={focusTargets(endPlace).length === 0 || loading}
                   onClick={() => locate(end)}
                 >
                   Show destination on map
@@ -1546,7 +1993,7 @@ export default function ProgressiveVisitorPage() {
                     venue before following these directions.
                   </p>
                 )}
-                {profile === "accessible" && (
+                {!useCentral && profile === "accessible" && (
                   <p>
                     Uses confirmed step-free connections. Some places may have
                     no available route.
@@ -1562,33 +2009,49 @@ export default function ProgressiveVisitorPage() {
                 >
                   Swap places
                 </button>
-                <label>
-                  Route preference
-                  <select
-                    aria-label="Route preference"
-                    value={profile}
-                    onChange={(event) => {
-                      resetDirections();
-                      setProfile(event.target.value as "public" | "accessible");
-                    }}
-                  >
-                    <option value="public">Walking</option>
-                    <option value="accessible">Step-free</option>
-                  </select>
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={allowOtherRoomTransit}
-                    onChange={(event) => {
-                      resetDirections();
-                      setAllowOtherRoomTransit(event.target.checked);
-                    }}
-                  />{" "}
-                  Allow paths through other rooms
-                </label>
+                {networkPicker}
+                {useCentral ? (
+                  <p className="project-access-note">
+                    This route uses public stops in the campus model. Check
+                    access and operating lifts before travel.
+                    {central !== "walk" &&
+                      " This filter cannot certify step-free access."}
+                  </p>
+                ) : (
+                  <>
+                    <label>
+                      Route preference
+                      <select
+                        aria-label="Route preference"
+                        value={profile}
+                        onChange={(event) => {
+                          resetDirections();
+                          setProfile(
+                            event.target.value as "public" | "accessible",
+                          );
+                        }}
+                      >
+                        <option value="public">Walking</option>
+                        <option value="accessible">Step-free</option>
+                      </select>
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={allowOtherRoomTransit}
+                        onChange={(event) => {
+                          resetDirections();
+                          setAllowOtherRoomTransit(event.target.checked);
+                        }}
+                      />{" "}
+                      Allow paths through other rooms
+                    </label>
+                  </>
+                )}
                 <button
-                  onClick={() => void calculate()}
+                  onClick={() =>
+                    void (useCentral ? calculateCampus() : calculate())
+                  }
                   disabled={!start || !end || calculating || loading}
                 >
                   Get directions
@@ -1607,6 +2070,17 @@ export default function ProgressiveVisitorPage() {
               <p role="status" aria-live="polite" data-testid="route-status">
                 {routeMessage}
               </p>
+              {useCentral && campusWarnings.length > 0 && (
+                <ul
+                  className="project-access-note"
+                  data-testid="campus-route-warnings"
+                  aria-label="Campus route checks"
+                >
+                  {campusWarnings.map((warning, index) => (
+                    <li key={index}>{warning}</li>
+                  ))}
+                </ul>
+              )}
               {route && route.unknownAccessAreas.length > 0 && (
                 <p
                   className="project-access-note"
@@ -1692,6 +2166,7 @@ export default function ProgressiveVisitorPage() {
                   )}
                   {showLegacyDetail && (
                     <DetailedLayers
+                      central={useCentral}
                       shell={shell!}
                       current={current}
                       three={mode !== "2d"}
@@ -1716,16 +2191,54 @@ export default function ProgressiveVisitorPage() {
                     focus={focus}
                     fitVersion={fitVersion}
                   />
+                  {useCentral && showGuides && routeData && (
+                    <CampusGuides
+                      key={
+                        String(!!shownCurrent?.display) +
+                        ":" +
+                        String(!!visiblePlan) +
+                        ":" +
+                        String(locked)
+                      }
+                      data={routeData}
+                      levels={current.scope.levelIds}
+                      building={current.scope.building}
+                      route={route}
+                      excluded={excludedStairs}
+                      measured={
+                        central === "walk" && campus.filters.measured === true
+                      }
+                      avoidLifts={campus.filters.avoidLifts === true}
+                      physical={physicalPaths}
+                      datum={current.context?.floorDatumFeet}
+                    />
+                  )}
+                  {useCentral &&
+                    !route &&
+                    mode === "2d" &&
+                    selected &&
+                    routeData && (
+                      <CampusUpperHall
+                        data={routeData}
+                        selected={selected}
+                        levels={current.scope.levelIds}
+                        building={current.scope.building}
+                      />
+                    )}
                   <RouteOverlay
-                    key={String(!!shownCurrent?.display)}
+                    key={
+                      "route:" +
+                      String(!!shownCurrent?.display) +
+                      ":" +
+                      String(!!visiblePlan) +
+                      ":" +
+                      String(locked)
+                    }
                     data={routeData!}
                     route={route}
                     levels={current.scope.levelIds}
                     three={mode !== "2d"}
-                    physicalHeights={
-                      shell!.display.nativeIndoorEnvelopes ||
-                      mode === "relative"
-                    }
+                    physicalHeights={physicalPaths}
                     datumFeet={
                       current.context?.floorDatumFeet ??
                       Math.min(

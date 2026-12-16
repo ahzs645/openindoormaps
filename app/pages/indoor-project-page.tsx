@@ -1,3 +1,24 @@
+import {
+  selectTrip,
+  type PausedTrip,
+} from "../indoor-project/campus-selection";
+import { campusNavigationData } from "../indoor-project/campus-hallways";
+import { CampusUpperHall } from "../indoor-project/campus-upper-hall";
+import { blankStyles } from "../indoor-project/campus-basemap";
+import {
+  centralAvailable,
+  centralEndpoint,
+  centralProfileFromSearch,
+  useCentralRoute,
+} from "../indoor-project/central-routing";
+import type { CampusProfile } from "../indoor-project/campus-link";
+import { campusHostPath } from "../indoor-project/campus-host-link";
+import {
+  CampusNetworkPicker,
+  CampusPathLegend,
+  useCampusOptions,
+} from "../indoor-project/campus-options";
+import { isVisitorHallway } from "../indoor-project/place-discovery";
 import { isHorizontalCirculationAnnotation } from "~/indoor-project/horizontal-circulation-annotations";
 import {
   loadBuildingOverview,
@@ -267,6 +288,34 @@ export default function IndoorProjectPage() {
     receipt: PublishedProjectReceipt;
   }>();
   const [windowMode, setWindowMode] = useState<WindowExportMode | undefined>();
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsHeader = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!toolsOpen) return;
+    function closeOutside(event: Event) {
+      if (
+        event.target instanceof Node &&
+        !toolsHeader.current?.contains(event.target)
+      )
+        setToolsOpen(false);
+    }
+    function escapeTools(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setToolsOpen(false);
+      toolsHeader.current
+        ?.querySelector<HTMLButtonElement>(".campus-tools")
+        ?.focus();
+    }
+    document.addEventListener("focusin", closeOutside);
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", escapeTools);
+    return () => {
+      document.removeEventListener("focusin", closeOutside);
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", escapeTools);
+    };
+  }, [toolsOpen]);
+
   const [review, setReview] = useState(false);
   const [roomReview, setRoomReview] = useState(false);
   const [roomWindowPreview, setRoomWindowPreview] = useState(false);
@@ -310,6 +359,7 @@ export default function IndoorProjectPage() {
   const [drawingBasemapArea, setDrawingBasemapArea] = useState(false);
   const [basemapAreaShape, setBasemapAreaShape] =
     useState<BasemapAreaShape>("rectangle");
+  const [central, setCentral] = useState<CampusProfile | null>(null);
   const [arrivalMode, setArrivalMode] = useState(loadArrivalMode);
   const [routeLinkNotice, setRouteLinkNotice] = useState("");
   const [allowOtherRoomTransit, setAllowOtherRoomTransit] = useState(false);
@@ -667,12 +717,46 @@ export default function IndoorProjectPage() {
       setBuilding("all");
       setSelected("");
       setEdgeId("");
-      const linkedRoute = readProjectRouteLink(routeSearch(), p.dataset);
+      const search = routeSearch();
+      const useCentral = centralAvailable(p.dataset)
+        ? centralProfileFromSearch(search)
+        : null;
+      setCentral(useCentral);
+      const incompatible =
+        new URLSearchParams(search).has("central") && !useCentral;
+      const linkedData = useCentral
+        ? campusNavigationData(p.dataset)
+        : p.dataset;
+      const linkedRoute = incompatible
+        ? {
+            start: "",
+            end: "",
+            mode: "public" as const,
+            allowOtherRoomTransit: false,
+            notice:
+              "This central hallway link needs a matching project and walking preference. Please choose your places again.",
+          }
+        : readProjectRouteLink(
+            search,
+            linkedData,
+            useCentral ? centralEndpoint : undefined,
+          );
       setStart(linkedRoute.start);
+      if (useCentral && (linkedRoute.start || linkedRoute.end)) {
+        const first = linkedData.records.find(
+          (r) => r.key === (linkedRoute.start || linkedRoute.end),
+        );
+        const entryFloor =
+          first &&
+          p.dataset.floors.find((f) => f.levelIds.includes(first.levelId));
+        if (entryFloor) setFloorId(entryFloor.id);
+      }
       setRoutePickTarget(null);
       setEnd(linkedRoute.end);
       setMode(linkedRoute.mode);
-      setAllowOtherRoomTransit(linkedRoute.allowOtherRoomTransit === true);
+      setAllowOtherRoomTransit(
+        !useCentral && linkedRoute.allowOtherRoomTransit === true,
+      );
       setRouteLinkNotice(linkedRoute.notice);
       fitSelection.current = true;
       fitted.current = false;
@@ -685,11 +769,17 @@ export default function IndoorProjectPage() {
   useEffect(() => {
     if (!project) return;
     const next = projectRouteLinkUrl(
-      { start, end, mode, allowOtherRoomTransit },
+      {
+        start,
+        end,
+        mode,
+        allowOtherRoomTransit: !central && allowOtherRoomTransit,
+        central,
+      },
       location.href,
     );
     if (next !== location.href) history.replaceState(history.state, "", next);
-  }, [project, start, end, mode, allowOtherRoomTransit]);
+  }, [project, start, end, mode, allowOtherRoomTransit, central]);
   useEffect(() => {
     return () => {
       if (download) URL.revokeObjectURL(download.url);
@@ -903,6 +993,7 @@ export default function IndoorProjectPage() {
     // Queue deletion before allowing a fresh import or a page remount.
     const clearing = clearProject();
     latestProject.current = null;
+    setCentral(null);
     setProject(null);
     setPackageInfo(null);
     setReview(true);
@@ -1547,8 +1638,91 @@ export default function IndoorProjectPage() {
     nativeAreas,
     pinReview,
   });
-  const routeCalculation = useProjectRoute(
-    data,
+  const campus = useCampusOptions(data?.source, stairExclusions.ids);
+  const supportsCampus = centralAvailable(data) && !dirty;
+  const centralProfile = supportsCampus && !review && !editing ? central : null;
+  // Only the central picker and worker see supplementary hall stops.
+  const campusData = useMemo(
+    () => (supportsCampus && data ? campusNavigationData(data) : data),
+    [data, supportsCampus],
+  );
+  const navigationData = centralProfile ? campusData : data;
+  const bundledVisitor =
+    import.meta.env.VITE_UNBC_CENTRAL_BUNDLE === "1" &&
+    (import.meta.env.VITE_UNBC_PROGRESSIVE === "1" ||
+      visitorManifestUrl ===
+        import.meta.env.BASE_URL + "data/unbc/manifest.json") &&
+    supportsCampus &&
+    !review &&
+    !editing;
+  const visitorPath = bundledVisitor
+    ? campusHostPath("visitor", import.meta.env.BASE_URL, {
+        source: data?.source,
+        // Closures are project-specific. Do not replay a route without them.
+        start: stairExclusions.ids.length > 0 ? "" : start,
+        end: stairExclusions.ids.length > 0 ? "" : end,
+        mode,
+        central: centralProfile,
+      })
+    : undefined;
+  const campusShell = !!supportsCampus && !review && !editing;
+  const pausedTrip = useRef<PausedTrip>();
+  const changeCentral = (next: CampusProfile | null) => {
+    if (!supportsCampus || !data) return;
+    if (next && !central) changePathGuides(true);
+    const allowed = (key: string) => {
+      const r = (next ? campusData : data)?.records.find((t) => t.key === key);
+      return (
+        !!r &&
+        (next
+          ? centralEndpoint(r)
+          : isProjectDestination(r) &&
+            !isHorizontalCirculationAnnotation(data, r) &&
+            !isVisitorHallway(r))
+      );
+    };
+    const result = selectTrip(
+      data,
+      { start, end },
+      { central, next, mode },
+      allowed,
+      pausedTrip.current,
+    );
+    pausedTrip.current = result.save;
+    setCentral(result.next);
+    setMode(result.mode);
+    setStart(result.start);
+    setEnd(result.end);
+    setRouteLinkNotice(result.notice);
+  };
+  const openCampus = () => {
+    const profile = centralProfile ?? mode;
+    const place = navigationData?.records.find((r) => r.key === selected);
+    if (start || end) campus.open({ from: start, to: end, mode: profile });
+    else if (place && place.access !== "staff" && place.walkable)
+      campus.open({ place: place.key, mode: profile });
+    else campus.open({ levelIds, mode: profile });
+  };
+  const campusPicker = supportsCampus ? (
+    <CampusNetworkPicker
+      profile={centralProfile}
+      fallbackMode={mode}
+      filters={campus.filters}
+      onFilters={campus.changeFilters}
+      onChange={changeCentral}
+      onOpen={openCampus}
+    />
+  ) : null;
+  const centralResult = useCentralRoute(
+    navigationData,
+    start,
+    end,
+    centralProfile,
+    stairExclusions.ids,
+    campus.filters,
+  );
+  const nativeResult = useProjectRoute(
+    centralProfile ? undefined : data,
     start,
     end,
     mode,
@@ -1556,13 +1730,14 @@ export default function IndoorProjectPage() {
     routingOptions,
     routeTestActive ? "calculate" : "notice",
   );
+  const routeCalculation = centralProfile ? centralResult : nativeResult;
   const baseRoute = routeCalculation.route;
   const arrivalResult = useMemo(
     () =>
-      arrivalMode === "inside"
+      centralProfile || arrivalMode === "inside"
         ? { route: baseRoute }
         : (routeCalculation.arrivals?.[arrivalMode] ?? { route: null }),
-    [baseRoute, arrivalMode, routeCalculation.arrivals],
+    [baseRoute, arrivalMode, routeCalculation.arrivals, centralProfile],
   );
   const route = arrivalResult.route;
   const arrivalReasons = useMemo(
@@ -1616,8 +1791,10 @@ export default function IndoorProjectPage() {
         const room = data?.records.find((r) => r.key === id);
         if (
           !room ||
-          !isProjectDestination(room) ||
-          (data && isHorizontalCirculationAnnotation(data, room))
+          (centralProfile
+            ? !centralEndpoint(room)
+            : !isProjectDestination(room) ||
+              (data && isHorizontalCirculationAnnotation(data, room)))
         )
           return false;
         setRouteLinkNotice("");
@@ -1631,7 +1808,7 @@ export default function IndoorProjectPage() {
       }
       return true;
     },
-    [data, review, editing],
+    [data, review, editing, centralProfile],
   );
   const pickMapPlace = useCallback(
     (kind: "area" | "edge", id: string) => {
@@ -1832,9 +2009,11 @@ export default function IndoorProjectPage() {
   };
   return (
     <main
+      data-campus={campusShell || undefined}
       className={`indoor-project ${review || !project ? "project-review" : "project-explore"} ${roomReview || nativeAreas || pinReview ? "project-enclosure-review" : ""} ${pinReview ? "project-pin-review" : ""}`}
     >
-      <header>
+      {campus.dialog}
+      <header ref={toolsHeader}>
         <div>
           <span className="project-kicker">
             {roomReview ? "ROOM EVIDENCE REVIEW" : "REPLICABLE INDOOR PIPELINE"}
@@ -1843,7 +2022,28 @@ export default function IndoorProjectPage() {
             {roomReview ? "Review room enclosures" : "Indoor project workspace"}
           </h1>
         </div>
-        <nav>
+        {campusShell && (
+          <button
+            type="button"
+            className="campus-tools"
+            aria-expanded={toolsOpen}
+            aria-controls="project-file-menu"
+            onClick={() => setToolsOpen(!toolsOpen)}
+          >
+            Tools {toolsOpen ? "−" : "+"}
+          </button>
+        )}
+        <nav id="project-file-menu" hidden={campusShell && !toolsOpen}>
+          {!project && (
+            <Link className="project-view-link" to="/projects/campus">
+              UNBC · Four campus floors
+            </Link>
+          )}
+          {supportsCampus && review && (
+            <button type="button" onClick={openCampus}>
+              Four-floor campus map
+            </button>
+          )}
           {hostedPackageUrl && (
             <Link
               className="project-view-link"
@@ -1854,14 +2054,28 @@ export default function IndoorProjectPage() {
               Map and development downloads
             </Link>
           )}
-          {visitorManifestUrl && (
-            <a
+          {visitorPath ? (
+            <Link
               className="project-view-link"
-              href={`${import.meta.env.BASE_URL}index.html#/projects/visitor?manifest=${encodeURIComponent(new URL(visitorManifestUrl, location.href).href)}`}
-              title="Open the lightweight offline-download view to save the map and app for offline use."
+              to={visitorPath}
+              title={
+                stairExclusions.ids.length > 0
+                  ? "Offline map opens without endpoints. Project stair exclusions stay in this view."
+                  : "Save the map and app for offline use."
+              }
             >
               Offline map
-            </a>
+            </Link>
+          ) : (
+            visitorManifestUrl && (
+              <a
+                className="project-view-link"
+                href={`${import.meta.env.BASE_URL}index.html#/projects/visitor?manifest=${encodeURIComponent(new URL(visitorManifestUrl, location.href).href)}`}
+                title="Open the lightweight offline-download view to save the map and app for offline use."
+              >
+                Offline map
+              </a>
+            )
           )}
           {binaryPreviewUrl && /^\/(?!\/)/.test(binaryPreviewUrl) && (
             <a className="project-view-link" href={binaryPreviewUrl}>
@@ -2825,6 +3039,11 @@ export default function IndoorProjectPage() {
                     </option>
                   </select>
                 </label>
+                {supportsCampus && (
+                  <button type="button" onClick={openCampus}>
+                    Compare on central hallways
+                  </button>
+                )}
                 <ProjectRouteArrivalMenu
                   mode={arrivalMode}
                   onChange={setArrivalMode}
@@ -3143,6 +3362,7 @@ export default function IndoorProjectPage() {
               ) : (
                 <div className="project-building-level-picker">
                   <ProjectFloorSelector
+                    campusOrder={!!centralProfile}
                     data={data}
                     floorId={floorId}
                     building={building}
@@ -3194,7 +3414,11 @@ export default function IndoorProjectPage() {
                 maxZoom: 23,
                 canvasContextAttributes: { antialias: true },
               }}
-              styles={mapStyles}
+              styles={
+                import.meta.env.VITE_UNBC_CENTRAL_BUNDLE === "1"
+                  ? blankStyles
+                  : mapStyles
+              }
             >
               <MapCanvas>
                 <PublishedProjectMapLayers
@@ -3216,7 +3440,15 @@ export default function IndoorProjectPage() {
                   building={building}
                   circulationOnly={circulation}
                   network={network}
-                  heldPaths={heldPaths}
+                  centralStairs={
+                    centralProfile ? stairExclusions.ids : undefined
+                  }
+                  measured={
+                    centralProfile === "walk" &&
+                    campus.filters.measured === true
+                  }
+                  avoidLifts={campus.filters.avoidLifts === true}
+                  heldPaths={!centralProfile && heldPaths}
                   roomThree={view === "3d" || view === "relative"}
                   overviewLocked={keepBuildingOverview && !review}
                   nativeModel={view === "native"}
@@ -3246,6 +3478,7 @@ export default function IndoorProjectPage() {
                 />
                 {nativeExplore && (
                   <NativeExploreLayer
+                    central={!!centralProfile}
                     visitorOnly={isViewerProject(project)}
                     overviewLocked={keepBuildingOverview}
                     usePreparedDisplay={!!data.nativeIndoorEnvelopes}
@@ -3421,6 +3654,20 @@ export default function IndoorProjectPage() {
                 )}
                 {!review && (
                   <ProjectNavigation
+                    central={!!centralProfile}
+                    onUseCentral={
+                      supportsCampus
+                        ? () =>
+                            changeCentral(
+                              mode === "accessible" ? "strict" : "walk",
+                            )
+                        : undefined
+                    }
+                    campusPicker={campusPicker}
+                    onCampus={supportsCampus ? openCampus : undefined}
+                    centralWarnings={
+                      centralProfile ? centralResult.warnings : undefined
+                    }
                     onWindowDetail={setWindowMode}
                     managedLocations={project.rooms.mapEdits?.locations}
                     showStructures={showStructures}
@@ -3438,7 +3685,7 @@ export default function IndoorProjectPage() {
                     }}
                     onStructures={setShowStructures}
                     roomThree={view === "3d" || view === "relative"}
-                    data={data}
+                    data={navigationData ?? data}
                     route={route}
                     calculating={routeCalculation.calculating}
                     preparingRoutes={routeCalculation.preparing}
@@ -3463,8 +3710,13 @@ export default function IndoorProjectPage() {
                           />
                           Show hallway paths
                         </label>
-                        {network && <HallwayPathLegend />}
-                        {network && (
+                        {network &&
+                          (centralProfile ? (
+                            <CampusPathLegend />
+                          ) : (
+                            <HallwayPathLegend />
+                          ))}
+                        {network && !centralProfile && (
                           <label>
                             <input
                               type="checkbox"
@@ -3476,26 +3728,31 @@ export default function IndoorProjectPage() {
                             Show held stair links · inspection only
                           </label>
                         )}
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={allowOtherRoomTransit}
-                            onChange={(e) =>
-                              setAllowOtherRoomTransit(e.target.checked)
-                            }
-                          />
-                          Allow paths through other rooms
-                        </label>
-                        <p>
-                          Off keeps transit in hallways and reviewed connecting
-                          areas. Some destinations may have no hallway route.
-                        </p>
-                        <SharedCorridorSetting
-                          {...sharedCorridors}
-                          available={
-                            sharedCorridors.available && mode === "public"
-                          }
-                        />
+                        {!centralProfile && (
+                          <>
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={allowOtherRoomTransit}
+                                onChange={(e) =>
+                                  setAllowOtherRoomTransit(e.target.checked)
+                                }
+                              />
+                              Allow paths through other rooms
+                            </label>
+                            <p>
+                              Off keeps transit in hallways and reviewed
+                              connecting areas. Some destinations may have no
+                              hallway route.
+                            </p>
+                            <SharedCorridorSetting
+                              {...sharedCorridors}
+                              available={
+                                sharedCorridors.available && mode === "public"
+                              }
+                            />
+                          </>
+                        )}
                         <StairExclusionSettings
                           data={data}
                           ids={stairExclusions.ids}
@@ -3546,7 +3803,20 @@ export default function IndoorProjectPage() {
                     onHeldPaths={changeHeldPaths}
                   />
                 )}
-                <ProjectRouteFocus data={data} route={route} />
+                {centralProfile && !route && view === "2d" && selected && (
+                  <CampusUpperHall
+                    data={data}
+                    selected={selected}
+                    levels={levelIds}
+                    building={building}
+                  />
+                )}
+                <ProjectRouteFocus
+                  data={data}
+                  route={route}
+                  autoFit={!!centralProfile}
+                  fitted={fitted}
+                />
                 <ViewPitch
                   three={view !== "2d"}
                   selectionOwnsCamera={roomReview && !!selected}
