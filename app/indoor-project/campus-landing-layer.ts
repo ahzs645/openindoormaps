@@ -52,6 +52,13 @@ type Pin = {
   width: number;
   height: number;
   narrow?: { w: number; h: number };
+  measuredText?: string;
+  brief?: {
+    text: string;
+    w: number;
+    h: number;
+    original: ChildNode[];
+  };
 };
 
 /** Leave six screen pixels of a short rise visible where possible. Only
@@ -87,6 +94,14 @@ export function landingCaption(label: string, name?: unknown) {
       ? count + " " + title.charAt(0).toLowerCase() + title.slice(1)
       : title,
   );
+}
+
+/** Preserve the flight name, direction and rise when neither of the
+ * ordinary browse captions fits. Journey instructions always remain full. */
+export function briefLandingCaption(label: string) {
+  const match = /^(.+) · (Up|Down) (\d+(?:\.\d+)?) m$/.exec(label);
+  if (!match) return;
+  return match[1] + (match[2] === "Up" ? " ↑" : " ↓") + match[3] + "\u202fm";
 }
 
 /** Two runs of a repeated stair assembly can share the same source ID and
@@ -497,8 +512,8 @@ export function campusLandingLayer(
             (v) =>
               v.pin.rise &&
               v.pin.rise !== pin.rise &&
-              Math.abs(v.x - x) < 130 &&
-              Math.abs(v.y - y) < 70,
+              Math.abs(v.x - x) < 170 &&
+              Math.abs(v.y - y) < 100,
           );
         if (Object.hasOwn(pin.text.dataset, "compact") !== crowded) {
           pin.text.toggleAttribute("data-compact", crowded);
@@ -517,7 +532,10 @@ export function campusLandingLayer(
                 : "";
         pin.text.style.visibility = "hidden";
         if (!copy) continue;
-        if (pin.text.textContent !== copy || !pin.width) {
+        if (pin.measuredText !== copy || !pin.width) {
+          pin.measuredText = copy;
+          pin.brief = undefined;
+          delete pin.text.dataset.brief;
           // Let short captions wrap without separating a measurement
           // from its unit or a floor number from its label.
           pin.text.replaceChildren();
@@ -603,6 +621,52 @@ export function campusLandingLayer(
           };
           tryLeader();
           if (journey && (!position || position.rank === 3)) tryLeader(true);
+        }
+        // Only in a crowded browse view. Keep the exact surveyed anchor.
+        // A shorter single line can fit between nearby runs without hiding
+        // a pin, a path or the phone controls. Measure once per text variant.
+        let brief = false;
+        if (crowded && (!position || position.rank >= 2)) {
+          const label = briefLandingCaption(copy);
+          if (label) {
+            if (!pin.brief) {
+              const original = Array.from(pin.text.childNodes);
+              pin.text.textContent = label;
+              pin.text.dataset.brief = "";
+              delete pin.text.dataset.narrow;
+              pin.brief = {
+                text: label,
+                w: pin.text.offsetWidth,
+                h: pin.text.offsetHeight,
+                original,
+              };
+            }
+            const { w, h } = pin.brief;
+            const near = attempt(w, h);
+            const short =
+              near && near.rank < 2
+                ? near
+                : placeWithLeader(
+                    x,
+                    y,
+                    w,
+                    h,
+                    width,
+                    height,
+                    blocked,
+                    projected,
+                  );
+            if (short) {
+              position = short;
+              brief = true;
+              narrow = false;
+            }
+          }
+        }
+        if (pin.brief && brief !== Object.hasOwn(pin.text.dataset, "brief")) {
+          if (brief) pin.text.textContent = pin.brief.text;
+          else pin.text.replaceChildren(...pin.brief.original);
+          pin.text.toggleAttribute("data-brief", brief);
         }
         pin.text.toggleAttribute("data-narrow", narrow);
         const leader = position?.stem;

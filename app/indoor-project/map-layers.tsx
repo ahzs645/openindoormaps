@@ -1,3 +1,4 @@
+import { watchCampusRouteLabels } from "./campus-route-labels";
 import { campusLandingLayer } from "./campus-landing-layer";
 import { floorHeightDatum } from "./relative-heights";
 import { campusHallways } from "./campus-hallways";
@@ -2488,6 +2489,10 @@ export function PreparedProjectMapLayers({
     hasNativeMaterial,
     hasNativeEnvelopes,
   ]);
+  useEffect(() => {
+    if (!guided2d || !labelsVisible || !mapReady(map, isLoaded)) return;
+    return watchCampusRouteLabels(map, routeLines);
+  }, [map, isLoaded, guided2d, labelsVisible, routeLines, visitorLabels]);
   return null;
 }
 

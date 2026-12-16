@@ -451,9 +451,21 @@ export function ProjectNavigation({
   // only highlights the place on large native maps; preview/floor controls
   // still explicitly select the floor that the visitor wants to see.
   const chooseEndpoint = (r: IndoorRecord) => {
+    // A central stair endpoint denotes a landing. Inspecting its source
+    // area can open an unrelated, disabled flight over the route.
+    if (central && r.stair) {
+      onPick("area", "");
+      return;
+    }
     if (data.nativeIndoorEnvelopes && largeIndoorProject(data))
       onPick("area", r.key);
     else choose(r);
+  };
+  const openDirections = (target: "start" | "end") => {
+    // Leave deliberate stair inspection when switching to directions.
+    if (central && record?.stair) onPick("area", "");
+    onPickTarget(target);
+    setDirections(true);
   };
   const close = () => {
     setFollowing(false);
@@ -973,8 +985,7 @@ export function ProjectNavigation({
                         }
                         onClick={() => {
                           onStart(record.key);
-                          onPickTarget("end");
-                          setDirections(true);
+                          openDirections("end");
                         }}
                       >
                         From here
@@ -988,8 +999,7 @@ export function ProjectNavigation({
                         }
                         onClick={() => {
                           onEnd(record.key);
-                          onPickTarget("start");
-                          setDirections(true);
+                          openDirections("start");
                         }}
                       >
                         Directions
@@ -1040,10 +1050,7 @@ export function ProjectNavigation({
               )}
               <button
                 className="project-directions-entry"
-                onClick={() => {
-                  setDirections(true);
-                  onPickTarget(start ? "end" : "start");
-                }}
+                onClick={() => openDirections(start ? "end" : "start")}
               >
                 <ArrowDownUp size={18} /> Get directions
               </button>

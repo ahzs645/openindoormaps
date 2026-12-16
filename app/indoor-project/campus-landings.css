@@ -246,6 +246,12 @@
   left: 100%;
 }
 
+.campus-landing-text[data-compact][data-brief] {
+  padding: 2px;
+  font-size: 10.5px;
+  letter-spacing: -0.15px;
+  white-space: nowrap;
+}
 .campus-landing-text[data-compact][data-narrow] {
   max-width: 78px;
   padding: 2px 3px;

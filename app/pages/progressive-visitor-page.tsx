@@ -196,7 +196,16 @@ function Camera({
   useEffect(() => {
     if (!mapReady(map, isLoaded) || !focus) return;
     if (Array.isArray(focus)) {
-      map.easeTo({ center: focus, zoom: 20, duration: 300 });
+      // Centre a place within the clear map on phones. The right-hand
+      // controls occupy about 52 px plus half a touch target. Do not
+      // move individual markers or change the bounds used for a route.
+      const width = map.getCanvas().clientWidth;
+      map.easeTo({
+        center: focus,
+        zoom: 20,
+        duration: 300,
+        offset: [width < 600 ? -Math.min(36, width * 0.12) : 0, 0],
+      });
     } else if (focus.scope === scopeKey) {
       const canvas = map.getCanvas();
       const padding = Math.min(

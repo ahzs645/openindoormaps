@@ -1,3 +1,4 @@
+import { watchCampusRouteLabels } from "./campus-route-labels";
 import { useEffect } from "react";
 import type { GeoJSONSource } from "maplibre-gl";
 import type { FeatureCollection, Geometry } from "geojson";
@@ -93,7 +94,12 @@ export function RouteOverlay({
     }
     map.moveLayer(id + "-halo");
     map.moveLayer(id);
+    const restoreLabels =
+      !three && route && "campusChanges" in route
+        ? watchCampusRouteLabels(map, geometry)
+        : undefined;
     return () => {
+      restoreLabels?.();
       if (!map.getStyle()) return;
       if (map.getLayer(id + "-halo")) map.removeLayer(id + "-halo");
       if (map.getLayer(id)) map.removeLayer(id);

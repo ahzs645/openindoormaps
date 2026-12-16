@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  briefLandingCaption,
   landingCaption,
   shortRiseIconLimits,
 } from "../../app/indoor-project/campus-landing-layer";
+
+test("tight landings retain the name, direction and height without shortening route cues", () => {
+  const brief = briefLandingCaption;
+  assert.equal(brief("Side steps · Up 1 m"), "Side steps ↑1\u202fm");
+  assert.equal(brief("Curved steps · Down 1 m"), "Curved steps ↓1\u202fm");
+  assert.equal(brief("Ramp · Up 0.75 m"), "Ramp ↑0.75\u202fm");
+  assert.equal(brief("6 side steps · Down 1 m on Floor 1"), undefined);
+  assert.equal(brief("24 steps · Up 3 m to Floor 4"), undefined);
+  assert.equal(brief("Lift · 1, 2"), undefined);
+});
 
 test("short-rise markers keep a visible run without resizing isolated landings", () => {
   const point = (x: number, y: number, rise?: string) => ({
