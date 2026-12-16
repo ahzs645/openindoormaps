@@ -204,6 +204,9 @@ export function lectureRoomDetails(
       insets.push({
         key: p.key,
         base,
+        lowerCorners: covers.features
+          .filter((f) => neighbours.has(f.properties?.key))
+          .flatMap((f) => f.geometry.coordinates.flatMap((part) => part[0])),
         lowerBase: p.base,
         lowerLevelId: p.levelId,
         neighbours: [...neighbours],

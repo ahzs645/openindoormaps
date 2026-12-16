@@ -408,6 +408,7 @@ test("an inset can follow existing walls but cannot bridge an open end", () => {
         insets: [
           {
             key: "private",
+            lowerCorners: ring(4, 0.35, 6, 9.65),
             lowerBase: 0,
             lowerLevelId: 0,
             base: 1,
@@ -424,6 +425,9 @@ test("an inset can follow existing walls but cannot bridge an open end", () => {
   );
   assert.equal(retaining.length, 1);
   assert.equal(retaining[0].geometry.coordinates.length, 2);
+  for (const [edge] of retaining[0].geometry.coordinates)
+    for (const [, y] of edge)
+      assert.ok(y * 111_320 >= 0.35 - 1e-9 && y * 111_320 <= 9.65 + 1e-9);
   assert.equal(retaining[0].properties?.base, 0);
   assert.equal(retaining[0].properties?.height, 1);
   assert.ok(!run(8).exterior.features.some((f) => f.properties?.displayOnly));

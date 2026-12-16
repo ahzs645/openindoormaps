@@ -13,6 +13,7 @@ type Shapes = FeatureCollection<MultiPolygon>;
 export interface StaffInset {
   key: string;
   base: number;
+  lowerCorners: Position[];
   lowerBase: number;
   lowerLevelId: number;
   neighbours: string[];
@@ -584,11 +585,11 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
         (key) => roomOutlines.get(key)!.ring,
       );
       if (corners.length === 0) continue;
+      const closestCorner = (q: Position, points: Position[]) =>
+        points.reduce((a, b) => (distance(q, a) < distance(q, b) ? a : b));
       const ring: Position[] = [];
       for (const q of inset.ring) {
-        const corner = corners.reduce((a, b) =>
-          distance(q, a) < distance(q, b) ? a : b,
-        );
+        const corner = closestCorner(q, corners);
         if (distance(q, corner) <= joinLimit && corner !== ring.at(-1))
           ring.push(corner);
       }
@@ -614,16 +615,31 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
         }
         // Continue just the exposed facade below the entry plane. The
         // two adjoining theatre sides already have their own retaining faces.
-        if (outside) {
-          const nx = (((-(b[1] - a[1]) * dy) / length) * 0.095) / dx,
-            ny = ((((b[0] - a[0]) * dx) / length) * 0.095) / dy;
-          const side = (v: Position, sign: number) => [
-            v[0] + nx * sign,
-            v[1] + ny * sign,
-          ];
-          retaining.push([
-            [side(a, 1), side(b, 1), side(b, -1), side(a, -1), side(a, 1)],
-          ]);
+        if (outside && inset.lowerCorners.length > 0) {
+          // The low slab can be set back from the facade. Join the actual
+          // lower corners so the side stays flush with both neighbours.
+          const u = closestCorner(a, inset.lowerCorners),
+            v = closestCorner(b, inset.lowerCorners);
+          const span = distance(u, v);
+          if (
+            span > 0 &&
+            distance(u, a) <= joinLimit &&
+            distance(v, b) <= joinLimit
+          ) {
+            const nx = (-(v[1] - u[1]) * dy) / span,
+              ny = ((v[0] - u[0]) * dx) / span;
+            const inward = inset.ring.reduce(
+              (sum, q) =>
+                sum + (q[0] - u[0]) * dx * nx + (q[1] - u[1]) * dy * ny,
+              0,
+            );
+            const width = Math.sign(inward) * 0.095;
+            const inner = (q: Position) => [
+              q[0] + (nx * width) / dx,
+              q[1] + (ny * width) / dy,
+            ];
+            if (width !== 0) retaining.push([[u, v, inner(v), inner(u), u]]);
+          }
         }
         return true;
       });
