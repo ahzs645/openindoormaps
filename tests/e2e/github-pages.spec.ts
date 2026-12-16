@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { generateFloorOpeningFixture } from "../fixtures/indoor-floor-opening";
 import { readIndoorProject } from "../../app/indoor-project/package";
+import west from "../../app/campus-map/west-entrance.json" with { type: "json" };
 
 const base = process.env.PAGES_BASE_PATH ?? "/openindoormaps/";
 let zipPath = process.env.INDOOR_PROJECT_ZIP ?? "";
@@ -10,6 +11,44 @@ test.beforeAll(async () => {
 });
 
 for (const mobile of [false, true]) {
+  test(`The UNBC west entrance switches between steps and the ramp on ${mobile ? "mobile" : "desktop"}`, async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize(
+      mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 },
+    );
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const trip = new URLSearchParams({
+      from: west["07-179"],
+      to: west["08-S101"],
+      profile: "walk",
+    });
+    await page.goto(`${base}#/projects/campus?${trip}`);
+    const atlas = page.frameLocator(
+      '[title="UNBC central hallways and directions"]',
+    );
+    const directions = atlas.locator("body");
+    await expect(
+      atlas.getByRole("button", { name: /^Campus floor [1-4]$/ }),
+    ).toHaveCount(4, { timeout: 45_000 });
+    await expect(directions).toContainText(
+      "Up 1 m on Floor 1 · 6 steps · 07–08 · curved steps",
+    );
+    await expect(directions).toContainText("Floor 1 · 33 m");
+    await atlas.getByLabel("Route profile").selectOption("nosteps");
+    await expect(directions).toContainText(
+      "Up 1 m on Floor 1 · Ramp · 07–08 · switchback ramp",
+    );
+    await expect(directions).toContainText("Floor 1 · 46 m");
+    await expect(directions).toContainText("Arrive at 08-S101");
+    await expect(directions).not.toContainText(
+      "6 steps · 07–08 · curved steps",
+    );
+    expect(errors).toEqual([]);
+  });
+
   test(`Pages supports ZIP import, floors, export and refresh on ${mobile ? "mobile" : "desktop"}`, async ({
     page,
     request,
