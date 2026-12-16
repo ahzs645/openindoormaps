@@ -1,3 +1,8 @@
+import {
+  straightFacadeBands,
+  type FacadeBands,
+  MAX_RETURN_METRES,
+} from "./facade-bands";
 import pointInPolygon from "@turf/boolean-point-in-polygon";
 import type {
   FeatureCollection,
@@ -388,6 +393,7 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
       const newRuns: typeof runs = [];
       const coordinates: MultiPolygon["coordinates"] = [];
       for (const sourceRing of f.geometry.coordinates) {
+        const joinable: FacadeBands = new Map();
         const ring = rim
           ? sourceRing.map((q) => snapRim(q, p.base))
           : sourceRing;
@@ -430,17 +436,37 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
             ]);
             continue;
           }
+          const cellAt = (along: number, offset: number) => {
+            const q = point(along, offset);
+            return Math.round(y(q)) * width + Math.round(x(q));
+          };
+          const exterior = (l: number, r: number) =>
+            (l === 1 && r === level) || (r === 1 && l === level);
+          // The last sample at a shallow return can round onto the next
+          // edge. Recheck a quarter step inside that same end cell only
+          // when both sides agree. Reject voids, other levels and doors.
+          const supportedEnd = (k: number, direction: number) => {
+            const mid = ((k + 0.5) * length) / steps;
+            const side = mask[cellAt(mid, cell)];
+            if (
+              (side !== 1 && side !== level) ||
+              side !== mask[cellAt(mid, -cell)] ||
+              openings.has(cellAt(mid, 0))
+            )
+              return false;
+            const at = mid + (direction * 0.25 * length) / steps;
+            return (
+              !openings.has(cellAt(at, 0)) &&
+              exterior(mask[cellAt(at, cell)], mask[cellAt(at, -cell)])
+            );
+          };
           const candidates = new Set<Door>();
           let start = -1;
           for (let k = 0; k <= steps; k++) {
-            const centre = point(((k + 0.5) * length) / steps, 0);
-            const i = Math.round(y(centre)) * width + Math.round(x(centre));
-            const inside = point(((k + 0.5) * length) / steps, cell);
-            const outside = point(((k + 0.5) * length) / steps, -cell);
-            const l =
-              mask[Math.round(y(inside)) * width + Math.round(x(inside))];
-            const r =
-              mask[Math.round(y(outside)) * width + Math.round(x(outside))];
+            const mid = ((k + 0.5) * length) / steps;
+            const i = cellAt(mid, 0);
+            const l = mask[cellAt(mid, cell)],
+              r = mask[cellAt(mid, -cell)];
             if (
               k < steps &&
               (rim
@@ -449,7 +475,7 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
                   mask[i] === level ||
                   (lower !== undefined &&
                     (l === lower || r === lower || mask[i] === lower))
-                : (l === 1 && r === level) || (r === 1 && l === level))
+                : exterior(l, r))
             ) {
               if (start < 0) start = k;
               const nearby = openings.get(i);
@@ -549,7 +575,16 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
                 });
                 cursor = right;
               }
-              if (cursor < to)
+              // Only simplify after support and opening checks. Keep the
+              // actual runs for snapping theatre rims and entrance panels.
+              if (
+                !rim &&
+                candidates.size === 0 &&
+                (start === 0 || (start === 1 && supportedEnd(0, 1))) &&
+                (k === steps || (k === steps - 1 && supportedEnd(k, -1)))
+              )
+                joinable.set(j - 1, band(from - 0.095, to + 0.095, 0.095));
+              else if (cursor < to)
                 coordinates.push(
                   band(
                     cursor === from ? cursor - 0.095 : cursor,
@@ -559,9 +594,23 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
                 );
               candidates.clear();
               start = -1;
+            } else if (
+              !rim &&
+              k === 0 &&
+              length <= MAX_RETURN_METRES &&
+              (l === 1 || l === level) &&
+              l === r &&
+              (mask[i] === 1 || mask[i] === level) &&
+              !openings.has(i)
+            ) {
+              // Preserve a sub-cell turn for alignment only. It cannot
+              // create a wall or span a missing section along the facade.
+              joinable.set(j - 1, null);
             }
           }
         }
+        for (const part of straightFacadeBands(ring, joinable, dx, dy))
+          coordinates.push(part);
       }
       for (const run of newRuns) runs.push(run);
       if (coordinates.length > 0)

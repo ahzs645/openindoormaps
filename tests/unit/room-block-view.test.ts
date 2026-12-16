@@ -129,6 +129,100 @@ test("a hidden column leaves a continuous facade but an actual door cuts it", ()
   }
 });
 
+function notchedSlab(depth: number, width = 1, seam = 0) {
+  const points = [
+    [0, 0],
+    [0, 3],
+    [depth, 3],
+    [depth, 3 + width],
+    [0, 3 + width],
+    [0, 12],
+    [10, 12],
+    [10, 0],
+  ];
+  const outline = [...points.slice(seam), ...points.slice(0, seam)];
+  return collection(
+    shape(
+      { levelId: 1, base: 1, nativeFloor: true },
+      [...outline, outline[0]].map(([x, y]) => [x / 111_320, y / 111_320]),
+    ),
+  );
+}
+
+test("window returns and pillar offsets become a straight fascia across ring seams", () => {
+  const walls = collection(wall(0, 1, 1), wall(0, 1, 2, "column"));
+  const original = structuredClone(walls);
+  for (const depth of [-0.12, 0.12]) {
+    for (const seam of [0, 2, 4]) {
+      const floor = notchedSlab(depth, 4.2, seam);
+      const before = structuredClone(floor);
+      const { exterior, detailed } = views(walls, floor);
+      const parts = exterior.features[0].geometry.coordinates;
+      assert.equal(parts.length, 4);
+      const west = parts.find(([r]) =>
+        r.every(([x]) => Math.abs(x * 111_320) < 0.1),
+      );
+      assert.ok(west);
+      assert.equal(contains([0, 5 / 111_320], exterior.features[0]), true);
+      assert.equal(detailed, walls);
+      assert.deepEqual(floor, before);
+    }
+  }
+  assert.deepEqual(walls, original);
+});
+
+test("a second slab along a shallow recess interrupts the facade", () => {
+  const floor = notchedSlab(0.12, 4.2);
+  floor.features.push(slab(-6, 4, 0.12, 6, 2));
+  const { exterior } = views(collection(wall(0, 1, 1)), floor);
+  for (const facade of exterior.features) {
+    for (const x of [0, 0.12]) {
+      assert.equal(contains([x / 111_320, 5 / 111_320], facade), false);
+    }
+  }
+  assert.ok(exterior.features.some((f) => contains([0, 2 / 111_320], f)));
+});
+
+test("a rotated window run uses local metres at high latitude", () => {
+  const floor = notchedSlab(0.12, 4.2);
+  const [profile] = floor.features[0].geometry.coordinates[0];
+  const rotate = ([x, y]: number[]) => [
+    -122 + (0.8 * x - 0.6 * y) * 2,
+    60 + 0.6 * x + 0.8 * y,
+  ];
+  floor.features[0].geometry.coordinates = [[profile.map(rotate)]];
+  const { exterior } = views(collection(wall(0, 1, 1)), floor);
+  assert.equal(exterior.features[0].geometry.coordinates.length, 4);
+  assert.ok(contains(rotate([0, 5 / 111_320]), exterior.features[0]));
+});
+
+test("large setbacks and door recesses keep their original corners and panel", () => {
+  const walls = collection(wall(0, 1, 1));
+  for (const floor of [notchedSlab(0.45), notchedSlab(0.12, 6)]) {
+    assert.equal(
+      views(walls, floor).exterior.features[0].geometry.coordinates.length,
+      8,
+    );
+  }
+  const door: Feature<Polygon> = {
+    type: "Feature",
+    properties: { id: "entrance", levelId: 1, state: "closed" },
+    geometry: { type: "Polygon", coordinates: [ring(0.02, 3.5, 0.22, 4.5)] },
+  };
+  const { exterior, panels } = views(walls, notchedSlab(0.12, 2), {
+    type: "FeatureCollection",
+    features: [door],
+  });
+  assert.equal(panels.features.length, 1);
+  assert.equal(panels.features[0].properties?.sourceDoor, "entrance");
+  assert.equal(
+    contains([0.12 / 111_320, 4 / 111_320], panels.features[0]),
+    true,
+  );
+  assert.equal(contains([0, 4 / 111_320], exterior.features[0]), false);
+  assert.equal(exterior.features[0].geometry.coordinates.length, 9);
+});
+
 test("identical cuts with unrelated IDs use the supporting slab and different shapes with a reused ID survive", () => {
   const floor = collection(slab(0, 0, 10, 10, 2));
   const supported = wall(0, 2, -1),
