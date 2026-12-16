@@ -237,13 +237,18 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
     const i = cy * width + cx,
       level = levels.get(levelId);
     let support = 0;
+    let otherSlab = mask[i] > 1;
+    if (mask[i] === level) support++;
     for (const step of [1, width, width + 1, width - 1]) {
       const a = mask[i - radius * step],
         b = mask[i + radius * step];
+      if (a > 1 || b > 1) otherSlab = true;
       if (a === level) support++;
       if (b === level) support++;
     }
-    return support;
+    // No evidence in a void is inconclusive. A different slab beside
+    // the cut, with no support at its assigned height, is a conflict.
+    return support === 0 && otherSlab ? -1 : support;
   }
   // Trace native slab outlines at their own elevation. A single low fascia
   // takes the place of frame, column and glazing sections. Cut the run at
@@ -368,6 +373,10 @@ export function visitorWallViews(
     )
       continue;
     const support = grid.sample(f.geometry.coordinates[0][0], p.levelId);
+    if (support < 0) {
+      hidden.add(f);
+      continue;
+    }
     const key = p.kind + JSON.stringify(f.geometry.coordinates);
     const prev = owners.get(key);
     if (

@@ -141,6 +141,19 @@ test("identical cuts with unrelated IDs use the supporting slab and different sh
   assert.equal(views(walls, collection()).exterior.features.length, 0);
 });
 
+test("a lone high section over a different slab is filtered even when no outline repeats", () => {
+  const low = slab(0, 0, 10, 10, 1),
+    high = slab(10, 0, 20, 10, 3);
+  const overLow = wall(2, 3, 45),
+    supported = wall(14, 3, 46),
+    unknown = wall(25, 3, 47);
+  const output = views(
+    collection(overLow, supported, unknown),
+    collection(low, high),
+  );
+  assert.deepEqual(output.detailed.features, [supported, unknown]);
+});
+
 test("an unnamed sunken area gets one measured reveal and no extra cap or partition", () => {
   const lower = shape(
     {
