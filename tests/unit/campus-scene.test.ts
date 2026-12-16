@@ -3,7 +3,11 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { decodeScene, floorJourney } from "../../app/campus-map/scene-data";
+import {
+  decodeScene,
+  floorJourney,
+  floorOf,
+} from "../../app/campus-map/scene-data";
 import info from "../../app/campus-map/scene/scene.json";
 import places from "../../app/campus-map/scene/places.json";
 import {
@@ -102,4 +106,22 @@ test("Projection keeps the original central path, elevation and endpoints", () =
   assert.deepEqual(floor.segments.at(-1)?.at(-1), floor.stops[1].point);
   assert.deepEqual(floorJourney(path, "2"), { segments: [], stops: [] });
   assert.deepEqual(path, original);
+});
+
+test("Building 10 crossings remain routable on each floor with the original distances", () => {
+  const solve = makeCentralSolver(data);
+  for (const [id, metres] of [
+    ["1", 23.26],
+    ["2", 19.59],
+    ["3", 19.07],
+    ["4", 19.26],
+  ] as const) {
+    const [from, to] = ["000", "500"].map(
+      (s) => places.find((p) => p.number === "10-" + id + s)!.key,
+    );
+    const result = solve({ from, to, mode: "walk", closed: [] });
+    if ("error" in result) assert.fail(result.error);
+    assert.equal(Number(result.path.metres.toFixed(2)), metres);
+    assert.ok(result.path.nodes.every((n) => floorOf(n.levelId) === id));
+  }
 });

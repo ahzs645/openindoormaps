@@ -320,3 +320,34 @@ test("Neighbouring buildings stay selectable on a phone campus overview", async 
     await page.getByRole("button", { name: "Fit campus" }).click();
   }
 });
+
+test("Simple 2D and 3D only show theatre tiers on request", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.goto(base + "#/projects/campus/plan");
+  const view = page.locator(".scene-viewport");
+  const mode = page.getByRole("combobox", { name: "Theatre display" });
+  await expect(view).toHaveAttribute("data-status", "ready", {
+    timeout: 30_000,
+  });
+  await expect(mode).toHaveValue("solid");
+  await page.getByRole("button", { name: "Floor 2", exact: true }).click();
+  await expect(view).toHaveAttribute("data-status", "ready", {
+    timeout: 30_000,
+  });
+  await expect(mode).toHaveValue("solid");
+  await mode.selectOption("steps");
+  await page.getByRole("link", { name: "3D map", exact: true }).click();
+  await expect(mode).toHaveValue("steps");
+  await page.getByRole("button", { name: "Floor 3", exact: true }).click();
+  await expect(view).toHaveAttribute("data-status", "ready", {
+    timeout: 30_000,
+  });
+  await mode.selectOption("solid");
+  await page.getByRole("button", { name: "Floor 4", exact: true }).click();
+  await expect(view).toHaveAttribute("data-status", "ready", {
+    timeout: 30_000,
+  });
+  await expect(mode).toHaveCount(0);
+});

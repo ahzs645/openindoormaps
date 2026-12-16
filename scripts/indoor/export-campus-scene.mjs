@@ -9,6 +9,10 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Color } from "three";
+import { atlasRoomFaces, matchingRoomPoint } from "./campus-atlas-rooms.ts";
+import { nativeWallSupport } from "./campus-wall-support.ts";
+import { theatreTreads } from "./campus-seating.ts";
+import { roomUseColor } from "../../app/indoor-project/room-block-view.ts";
 import {
   referencePoint,
   isPathway,
@@ -94,8 +98,18 @@ function parts(geometry) {
 }
 
 // Keep walls, openings, top faces and perimeter order from the native drawing.
-// A record has only two roles here: identify a passage and locate a number.
-function preparePathways(areas, records, raised) {
+const atlas = JSON.parse(readFileSync("app/campus-map/manifest.json"));
+const roomFace = atlasRoomFaces(
+  readFileSync("app/campus-map/atlas.bin"),
+  atlas.asset,
+  graph.graph,
+  (p) => drawingPoint(model(p)),
+);
+const pathwayColor = "#dcebf2";
+function prepareFloor(areas, records, raised) {
+  const byKey = new Map(records.map((r) => [r.key, r]));
+  const flatColors = new Map();
+  const anchors = new Map();
   const eligible = records.filter(
     (r) =>
       directory.has(r.key) && r.walkable && !r.stair && r.access !== "staff",
@@ -124,6 +138,34 @@ function preparePathways(areas, records, raised) {
       !Number.isFinite(p.floorTop)
     )
       return feature;
+    // A matched room floor can carry a use tint while its volume is
+    // still under review. Never promote it to a block or add a stop.
+    if (
+      p.nativePhysical &&
+      (p.boundaryReviewRequired || raised.has(p.key)) &&
+      !p.circulation &&
+      p.roomKeys.length === 1 &&
+      p.key === p.roomKeys[0]
+    ) {
+      const r = byKey.get(p.key);
+      if (
+        r &&
+        r.levelId === p.levelId &&
+        r.walkable &&
+        !r.stair &&
+        !isPathway(r) &&
+        r.access !== "staff"
+      ) {
+        const match = roomFace(r.key, r.number, r.levelId);
+        const point =
+          match && matchingRoomPoint(parts(feature.geometry), match);
+        if (point) {
+          if (!raised.has(p.key))
+            flatColors.set(r.key, roomUseColor(r.name, p.color));
+          anchors.set(r.key, { point, height: p.floorTop });
+        }
+      }
+    }
     let face;
     let passage = false;
     const owners = p.roomKeys.flatMap((key) => {
@@ -163,7 +205,7 @@ function preparePathways(areas, records, raised) {
     if (!passage || p.circulation) return feature;
     return { ...feature, properties: { ...p, circulation: true } };
   });
-  return { references, surfaces: { ...areas, features } };
+  return { references, surfaces: { ...areas, features }, flatColors, anchors };
 }
 
 class Paint {
@@ -184,7 +226,7 @@ class Paint {
     }
     this.indices.push(id);
   }
-  surfaces(fc, kind, perimeters) {
+  surfaces(fc, kind, perimeters, flatColors) {
     const mesh = precisionSurfaceMesh(fc, origin, {
       kind,
       relativeHeights: true,
@@ -200,6 +242,16 @@ class Paint {
           false,
           true,
         );
+        const p = r.properties;
+        if (
+          kind === "floor" &&
+          !p.nativeFloor &&
+          p.access !== "staff" &&
+          p.recessTop === undefined
+        ) {
+          if (p.circulation) top.set(pathwayColor);
+          else if (flatColors?.has(p.key)) top.set(flatColors.get(p.key));
+        }
         const color =
           group === mesh
             ? top.getHex()
@@ -297,6 +349,7 @@ const choices = places.map((p) => {
   };
 });
 writeFileSync(path.join(output, "places.json"), JSON.stringify(choices) + "\n");
+const floorByKey = new Map(choices.map((p) => [p.key, p.floor]));
 const info = {
   colors: Object.fromEntries(
     Object.entries(markerColors).map(([k, v]) => [
@@ -304,6 +357,7 @@ const info = {
       "#" + v.toString(16).padStart(6, "0"),
     ]),
   ),
+  pathwayColor,
   graph: graph.graph,
   outline: "",
   duplicateTargets: [],
@@ -340,12 +394,18 @@ for (const scope of manifest.scopes) {
       (f) => f.properties.key,
     ),
   );
-  const { references, surfaces } = preparePathways(
+  const { references, surfaces, flatColors, anchors } = prepareFloor(
     d.areas,
     display.records,
     raised,
   );
-  paint.surfaces(surfaces, "floor", d.drops.length ? d.areaEdges : undefined);
+  paint.surfaces(
+    surfaces,
+    "floor",
+    d.drops.length ? d.areaEdges : undefined,
+    flatColors,
+  );
+  console.log(id, "Matched flat room faces", flatColors.size);
   paint.prism(
     display.doorFootprints.features.filter(
       (f) =>
@@ -353,10 +413,16 @@ for (const scope of manifest.scopes) {
     ),
     () => ({ nativeWindowColor: "#9ecbf1" }),
   );
-  paint.prism(floor.nativeStairs.features, (p) => ({
+  const isSeating = theatreTreads(shell.source, context.stairSelectionKeys);
+  const seating = [],
+    stairs = [];
+  for (const f of floor.nativeStairs.features)
+    (isSeating(f.properties) ? seating : stairs).push(f);
+  const stairStyle = (p) => ({
     nativeWindowColor: p.color,
     base: p.descending ? p.base : (p.displayBase ?? p.base),
-  }));
+  });
+  paint.prism(stairs, stairStyle);
   for (const ramp of context.rampDisplay?.ramps ?? []) {
     if (!ramp.levelIds.some((i) => scope.levelIds.includes(i))) continue;
     const faces = [
@@ -382,14 +448,25 @@ for (const scope of manifest.scopes) {
           );
     }
   }
+  const supportedWalls = nativeWallSupport(
+    d.areas,
+    local,
+    d.theatres?.solid,
+    stairs,
+  );
+  const walls = supportedWalls(d.walls.features);
+  if (!d.theatres) paint.prism(walls);
   const common = paint.indices.length;
-  paint.prism(d.theatres?.solidWalls.features ?? d.walls.features);
-  if (d.theatres) paint.surfaces(d.theatres.solid, "room");
+  if (d.theatres) {
+    paint.prism(supportedWalls(d.theatres.solidWalls.features));
+    paint.surfaces(d.theatres.solid, "room");
+  }
   const solidEnd = paint.indices.length;
   if (d.theatres) {
-    paint.prism(d.walls.features);
+    paint.prism(walls);
     paint.surfaces(d.theatres.steps, "room");
   }
+  if (seating.length) paint.prism(seating, stairStyle);
   const levels = new Map(
     [...d.blocks.features, ...(d.theatres?.solid.features ?? [])].map((f) => [
       f.properties.key,
@@ -406,6 +483,7 @@ for (const scope of manifest.scopes) {
       info.duplicateTargets.push({ floor: id, number, key });
   };
   for (const [number, ref] of references) {
+    if (floorByKey.get(ref.key) !== id) continue;
     remember(ref.key);
     const [x, y] = ref.point;
     paint.labels.push([
@@ -419,21 +497,53 @@ for (const scope of manifest.scopes) {
   for (const f of display.labels.features) {
     const p = f.properties;
     const number = directory.get(p.key);
-    if (!number || p.access === "staff" || p.restricted) continue;
+    if (
+      !number ||
+      floorByKey.get(p.key) !== id ||
+      p.access === "staff" ||
+      p.restricted
+    )
+      continue;
     const first = !seen.has(number);
     if (first) remember(p.key);
     const [x, y] = local(f.geometry.coordinates);
     const z = levels.get(p.key) ?? p.height ?? p.floorTop ?? 0;
-    if (first) paint.labels.push([number, round(x), round(z), round(-y)]);
+    if (first) {
+      const point = anchors.get(p.key)?.point;
+      paint.labels.push(
+        point
+          ? [number, Math.round(point[0]), round(z), -Math.round(point[1])]
+          : [number, round(x), round(z), round(-y)],
+      );
+    }
     const b = number.split("-")[0];
     if (!/^\d{2}$/.test(b)) continue;
     if (!buildings.has(b)) buildings.set(b, []);
     buildings.get(b).push([x, y]);
   }
+  // A valid atlas room may have been left out of the compact label list.
+  // Keep taps bound to an existing public stop on this exact campus floor.
+  for (const [key, { point, height }] of anchors) {
+    const number = directory.get(key);
+    if (
+      !number ||
+      seen.has(number) ||
+      floorByKey.get(key) !== id ||
+      duplicates.has(number)
+    )
+      continue;
+    remember(key);
+    paint.labels.push([
+      number,
+      Math.round(point[0]),
+      round(levels.get(key) ?? height),
+      -Math.round(point[1]),
+    ]);
+  }
   info.floors[id] = {
     hash: paint.save(id, common, solidEnd),
     datum,
-    steps: !!d.theatres,
+    steps: !!d.theatres || seating.length > 0,
   };
   outline ??= d.buildings;
 }

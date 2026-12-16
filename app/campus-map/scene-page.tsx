@@ -434,6 +434,10 @@ export default function CampusScenePage() {
           <details className="scene-key">
             <summary>Map key</summary>
             <div>
+              <div>
+                <i style={{ background: scene.pathwayColor }} />
+                Walking area
+              </div>
               {Object.entries(scene.colors).map(([name, color]) => (
                 <div key={name}>
                   <i style={{ background: color }} />
@@ -441,7 +445,8 @@ export default function CampusScenePage() {
                 </div>
               ))}
               <p>
-                Numbers on shared pathways mark locations. Check access on site.
+                Numbers on shared pathways mark locations. Flat room colours
+                show use. Check access on site.
               </p>
             </div>
           </details>

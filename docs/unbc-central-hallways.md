@@ -49,9 +49,11 @@ room blocks and wall geometry. Use the same `isDisplayPassage` decision as
 the visitor. A reviewed hallway or atrium takes priority over names such
 as Lounge, Coffee or Computer Lab. A mixed face can have a non-circulation
 primary owner. Check all eligible members before choosing the floor colour.
-Never use a place name or a reference contour to paint or subdivide a floor.
-Intersect each reference with the supporting native face only to place a
-number. Keep restricted areas, stairs and recessed theatres separate.
+Use a pale blue fill for an entire walking face so a skywalk remains
+visible against the unpainted slab and background. Never paint or subdivide
+a floor using a reference contour. Intersect passage references with their
+supporting native face only to place numbers. Keep restricted areas, stairs
+and recessed theatres separate.
 
 A numbered approach without a region of its own can share a generated
 landing's label position only with a matching level, arrival identity and
@@ -64,6 +66,43 @@ darker side shading. The exporter works from the roof down. Each band
 extends only to the next level, retaining setbacks and courtyards. The
 heights are illustrative.
 
+### Detailed atlas and simplified floor agreement
+
+The detailed **2D map** supplies a second check during export. Its directory
+category “Named space” describes a place, and “Direct” describes a route
+endpoint. Neither establishes a closed room or permission to enter.
+The simplified viewer previously discarded the distinction between an
+unresolved room and blank floor. A registered drawing can be sufficient
+for a 2D outline while the native volume check still requires review.
+
+The exporter verifies the compressed atlas digest and its embedded graph
+digest. For a room to match, both drawings must have one owner on the same
+native level, the same key and number, and at least 98% common area relative
+to **each** footprint. The comparison includes holes. The largest common
+part can supply an interior label point for an existing public destination.
+A matching room awaiting enclosure review gets its room-use colour on the
+existing native floor. There is no new volume, source polygon, door or route.
+08-127 and 04-333 are examples. 08-129 keeps its raised lab block. Shared
+faces, reference-only labels and staff-only spaces cannot qualify this way.
+
+The source stair export omitted seating context on several flights. Drawing
+all treads in the shared mesh made them visible even in **Solid rooms**.
+The model-bound run list in `scripts/indoor/campus-seating.ts` places the
+07-212 and 07-238 arcs, the six central platforms and the 06-213 seating
+in **Theatre steps**. Keep adjacent stair runs in both modes. Check model
+identity, exact run, tread type and connector bindings before moving any
+additional treads. The middle platforms are a display choice. For the
+historical flight decisions see [the outdoor stair review](continuation/unbc-20261016/outdoor/REPORT.md).
+
+Thin roof and slab strips could support wall bands around an empty wing.
+Clip the simplified exterior bands to nearby native faces on their level,
+including verified theatre covers and occupied stair landings. The allowance
+is 0.9 m for facade depth plus 0.35 m for jambs and short corner returns.
+Ignore detached anonymous material and narrow unassigned slivers.
+These tolerances are for drawing only. Preserve interior openings and the
+original navigation dataset. An arrival on another floor must never supply
+a number here, even when the room number looks right.
+
 ### Checks before publication
 
 `npm run build:pages` runs `npm run test:campus-drawings` first. Both the
@@ -74,8 +113,14 @@ and the campus outline. They verify the following properties.
 - Each storey has its original roof and side colours, with no duplicate
   side triangles or walls spanning more than one band.
 - The 292 distinct numbered pathways and 11 other reviewed open spaces
-  have a label at the floor elevation with neutral walking space below it.
-- Each floor retains the native drawing geometry of commit `668b14c`.
+  have a label at the floor elevation with light blue walking space below it.
+- The crossing between the two wings of Building 10 stays visible and
+  routable on Floors 1–4. There is no basement crossing at that location.
+- Review flat rooms, stair mesh groups, building edges and the theatre
+  toggle on each affected floor. Inspect 04-245 for empty perimeters.
+- Each floor retains the reviewed geometry after the unsupported facade
+  cleanup. Against `97159f4` only simplified wall and panel coordinates
+  changed. The theatre triangles changed draw groups.
   The test hashes expanded triangle coordinates in millimetres after
   sorting triangles, independent of draw order and vertex sharing.
 

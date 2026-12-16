@@ -184,6 +184,11 @@
   height: 100%;
   cursor: grab;
 }
+/* Outside the building, match unpainted slab edges. Only the occupied
+   floor should contrast with this background in the interior view. */
+.scene-viewport[data-layer="interior"] {
+  background: #f7f7f5;
+}
 .scene-viewport canvas:active {
   cursor: grabbing;
 }

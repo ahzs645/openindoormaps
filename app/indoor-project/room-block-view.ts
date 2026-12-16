@@ -32,6 +32,19 @@ export type RoomOutlines = Map<
   }
 >;
 
+// Colour describes use independently of enclosure or access.
+export function roomUseColor(name: string, color?: string) {
+  if (!color || ["#f5f5f4", "#e9edef", "#eee7d5", "#b8d5a5"].includes(color)) {
+    if (/class|lecture|seminar|theatre/i.test(name)) color = "#ffce7c";
+    else if (/laboratory|\blab\b|research/i.test(name)) color = "#bba9e6";
+    else if (/library|study|reading/i.test(name)) color = "#a1d9bf";
+    else if (/meeting|conference|lounge/i.test(name)) color = "#ffdb95";
+    else if (/office|admin/i.test(name)) color = "#c9b9ed";
+    else color = "#f1f2f4";
+  }
+  return color;
+}
+
 // Use only prepared, closed volumes. A floor face, pin or door on its own
 // cannot turn an open area into a room. Keep original rings and height cuts.
 export function closedRoomBlocks(
@@ -55,18 +68,7 @@ export function closedRoomBlocks(
       )
         return [];
       const name = names.get(p.key) ?? "";
-      let color = p.color;
-      if (
-        !color ||
-        ["#f5f5f4", "#e9edef", "#eee7d5", "#b8d5a5"].includes(color)
-      ) {
-        if (/class|lecture|seminar|theatre/i.test(name)) color = "#ffce7c";
-        else if (/laboratory|\blab\b|research/i.test(name)) color = "#bba9e6";
-        else if (/library|study|reading/i.test(name)) color = "#a1d9bf";
-        else if (/meeting|conference|lounge/i.test(name)) color = "#ffdb95";
-        else if (/office|admin/i.test(name)) color = "#c9b9ed";
-        else color = "#f1f2f4";
-      }
+      const color = roomUseColor(name, p.color);
       return [{ ...feature, properties: { ...p, color } }];
     }),
   };

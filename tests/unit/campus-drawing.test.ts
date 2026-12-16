@@ -13,6 +13,13 @@ import {
 } from "../../scripts/indoor/campus-drawing";
 import { createHash } from "node:crypto";
 import type { IndoorRecord } from "../../app/indoor-project/contract";
+import {
+  atlasRoomFaces,
+  matchingRoomPoint,
+} from "../../scripts/indoor/campus-atlas-rooms";
+import { theatreTreads } from "../../scripts/indoor/campus-seating";
+import { CAMPUS_SOURCE } from "../../app/indoor-project/campus-link";
+import atlas from "../../app/campus-map/manifest.json";
 import reviewed from "../fixtures/campus-pathways.json";
 import {
   decodeScene,
@@ -134,7 +141,7 @@ test("A landing can locate a corridor only by exact level and shared arrival", (
   assert.deepEqual(landingReferences([ref], new Set([ref.key]))(owner), []);
 });
 
-// Compare expanded triangles against the native-wall drawings at 668b14c.
+// Compare expanded triangles after removing unsupported exterior bands.
 // Ignore vertex sharing, draw order, colours and labels. These hashes are
 // independent of the exporter and must never be refreshed automatically.
 function geometryDigest({ positions, indices }: SceneData) {
@@ -207,7 +214,7 @@ for (const [id, expected] of Object.entries(reviewed)) {
         assert.ok(label, "Missing reference " + n);
         assert.deepEqual(
           floorColors(scene, label),
-          [0xff_ff_ff],
+          [0xdc_eb_f2],
           "Unexpected floor colour at " + n,
         );
       }
@@ -254,4 +261,156 @@ test("Repeated room numbers are resolved to the stop used for the displayed area
     );
   const plaza = targets.find((t) => t.number === "07-203" && t.floor === "1");
   assert.equal(plaza?.key, "rm-311-935a520f9690");
+});
+
+test("Detailed 2D room evidence must identify the same level, owner and physical footprint", () => {
+  const bytes = readFileSync(
+    new URL("../../app/campus-map/atlas.bin", import.meta.url),
+  );
+  const lookup = atlasRoomFaces(bytes, atlas.asset, manifest.graph, (p) => p);
+  const key = "rm-1487816-3e41f1f4120c";
+  const room = lookup(key, "08-127", 1_487_816);
+  assert.ok(room);
+  assert.equal(lookup(key, "08-127", 311), undefined);
+  assert.equal(lookup(key, "08-129", 1_487_816), undefined);
+  assert.equal(lookup("rm-311-935a520f9690", "07-203", 311), undefined);
+  const a = rectangle(0, 0, 20, 10);
+  assert.deepEqual(matchingRoomPoint([[a]], [a]), [10, 5]);
+  assert.equal(matchingRoomPoint([[a]], [rectangle(0, 0, 16, 10)]), undefined);
+  assert.equal(matchingRoomPoint([[a, rectangle(2, 2, 8, 8)]], [a]), undefined);
+  assert.equal(matchingRoomPoint([[a]], [rectangle(30, 0, 50, 10)]), undefined);
+});
+
+test("Classify the reviewed seating runs without hiding normal stair connections", () => {
+  const tread = {
+    id: "source-stair:1779473",
+    stairElementId: 1_779_473,
+    runElementId: 1_779_476,
+    surfaceKind: "tread",
+  };
+  const seating = theatreTreads(CAMPUS_SOURCE, {});
+  assert.ok(seating(tread));
+  assert.ok(!seating({ ...tread, runElementId: 12 }));
+  assert.ok(!seating({ ...tread, surfaceKind: "landing" }));
+  assert.ok(
+    !seating({
+      ...tread,
+      id: "source-stair:1779403",
+      stairElementId: 1_779_403,
+    }),
+  );
+  assert.ok(!theatreTreads({}, {})(tread));
+  assert.ok(!theatreTreads(CAMPUS_SOURCE, { connector: [tread.id] })(tread));
+});
+
+const floorDrawing = (id: string) =>
+  decodeScene(
+    gunzipSync(
+      readFileSync(
+        new URL("../../app/campus-map/scene/" + id + ".bin", import.meta.url),
+      ),
+    ),
+  );
+test("The same skywalk is painted right across all four occupied storeys", () => {
+  assert.equal(manifest.pathwayColor, "#dcebf2");
+  for (const id of ["1", "2", "3", "4"]) {
+    const scene = floorDrawing(id);
+    const [a, b] = ["000", "500"].map(
+      (s) => scene.labels.find((l) => l[0] === "10-" + id + s)!,
+    );
+    assert.equal(a[2], b[2]);
+    for (let i = 0; i <= 10; i++) {
+      const x = Math.round(a[1] + ((b[1] - a[1]) * i) / 10);
+      const z = Math.round(a[3] + ((b[3] - a[3]) * i) / 10);
+      assert.deepEqual(
+        floorColors(scene, ["crossing", x, a[2], z]),
+        [0xdc_eb_f2],
+        id + " at " + i,
+      );
+    }
+  }
+  assert.deepEqual(
+    floorColors(floorDrawing("B"), ["basement", 11_500, 25, -173_500]),
+    [],
+  );
+});
+
+test("Flat rooms keep their floor height and use, and existing lab blocks stay raised", () => {
+  for (const [id, cases] of [
+    [
+      "1",
+      [
+        ["08-127", 2025, 0xbb_a9_e6],
+        ["08-129", 2600, 0xbb_a9_e6],
+        ["04-155", 1025, 0xc9_b9_ed],
+        ["04-157", 1025, 0xf1_f2_f4],
+        ["07-212", 1600, 0xff_ce_7c],
+        ["07-238", 1600, 0xff_ce_7c],
+      ],
+    ],
+    ["2", [["06-213", 25, 0xff_ce_7c]]],
+    [
+      "3",
+      [
+        ["04-333", 25, 0xbb_a9_e6],
+        ["04-337", 25, 0xf1_f2_f4],
+      ],
+    ],
+  ] as const) {
+    const scene = floorDrawing(id);
+    for (const [number, height, color] of cases) {
+      const point = scene.labels.find((l) => l[0] === number);
+      assert.ok(point, number);
+      assert.equal(point[2], height, number);
+      assert.deepEqual(floorColors(scene, point), [color], number);
+    }
+  }
+});
+
+test("Theatre tread triangles stay optional, ordinary stairs stay in the shared mesh", () => {
+  for (const [id, shared, optional] of [
+    ["1", 10_046, 4120],
+    ["2", 3438, 4428],
+    ["3", 1632, 1616],
+  ] as const) {
+    const { indices, colors, common, solidEnd } = floorDrawing(id);
+    const counts = [0, 0, 0];
+    for (let i = 0; i < indices.length; i += 3) {
+      const v = indices[i] * 3;
+      const rgb = (colors[v] << 16) | (colors[v + 1] << 8) | colors[v + 2];
+      if (rgb === 0xbd_d5_c9 || rgb === 0xc8_de_d2)
+        counts[i < common ? 0 : i < solidEnd ? 1 : 2]++;
+    }
+    assert.deepEqual(counts, [shared, 0, optional], id);
+  }
+});
+
+test("The empty wings by 04-245 lose their walls while the skywalk retains its facade", () => {
+  // Sample in the exported local metre frame, independent of the source
+  // projection, wall-support implementation and camera angle.
+  function wallCount(
+    scene: SceneData,
+    west: number,
+    east: number,
+    south: number,
+    north: number,
+  ) {
+    const { indices, colors, positions, solidEnd } = scene;
+    let hits = 0;
+    for (let i = 0; i < solidEnd; i += 3) {
+      const a = 3 * indices[i],
+        b = 3 * indices[i + 1],
+        c = 3 * indices[i + 2];
+      const color = (colors[a] << 16) | (colors[a + 1] << 8) | colors[a + 2];
+      if (color !== 0xde_de_d9 && color !== 0xa3_a3_a0) continue;
+      const x = (positions[a] + positions[b] + positions[c]) / 3;
+      const y = -(positions[a + 2] + positions[b + 2] + positions[c + 2]) / 3;
+      if (x > west && x < east && y > south && y < north) hits++;
+    }
+    return hits;
+  }
+  const floor = floorDrawing("2");
+  assert.equal(wallCount(floor, -1, 18, -34, 8), 0);
+  assert.equal(wallCount(floor, -23, -16, -79, -68), 0);
+  assert.equal(wallCount(floorDrawing("3"), 2, 18, 170, 179), 100);
 });

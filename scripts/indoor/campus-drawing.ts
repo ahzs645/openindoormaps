@@ -94,7 +94,7 @@ export function markerKind(
   return;
 }
 
-const area = (p: Polygon) =>
+export const polygonArea = (p: Polygon) =>
   p.reduce((sum, ring, i) => {
     let twice = 0;
     for (let j = 0; j < ring.length; j++) {
@@ -110,8 +110,8 @@ const area = (p: Polygon) =>
 export function referencePoint(face: MultiPolygon, hint: Polygon) {
   const [largest] = clip
     .intersection(face, hint)
-    .filter((p) => area(p) > 0)
-    .sort((a, b) => area(b) - area(a));
+    .filter((p) => polygonArea(p) > 0)
+    .sort((a, b) => polygonArea(b) - polygonArea(a));
   return largest && interiorLabelPoint(largest);
 }
 
