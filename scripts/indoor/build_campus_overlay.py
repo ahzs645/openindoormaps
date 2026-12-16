@@ -92,6 +92,21 @@ def ranks(data, links, secondary):
             f"Stale corridor promotion at edge {i}",
         )
         raised.add(i)
+    # A visible way around a hidden shortcut can end with the short lead
+    # to a room door. Keep the lead narrow. It must reach a binding for
+    # a direct arrival through an ordinary, same-plane approach.
+    door_stops = {
+        u
+        for place in data.get("places", [])
+        for u, _ in place.get("doors", [])
+        if u in place.get("d", [])
+    }
+    approach_nodes = set(door_stops)
+    for e in edges:
+        if e.get("layer") == "spur" and eligible(e) and e.get("k") == "walk":
+            a, b = e["a"], e["b"]
+            if points[a][2] == points[b][2] and {a, b} & door_stops:
+                approach_nodes.update((a, b))
     for r in secondary:
         for kind in ("Secondary", "Default"):
             ids = list(map(int, r[kind + " edges"].split()))
@@ -100,7 +115,22 @@ def ranks(data, links, secondary):
             for i, a, b in zip(ids, nodes, nodes[1:]):
                 e = edges[i]
                 check(
-                    (e.get("layer") == "path" or (kind == "Default" and i in raised))
+                    (
+                        e.get("layer") == "path"
+                        or (
+                            kind == "Default"
+                            and (
+                                i in raised
+                                or (
+                                    e.get("layer") == "spur"
+                                    and set(e) == {"a", "b", "m", "k", "layer"}
+                                    and bool({a, b} & approach_nodes)
+                                )
+                            )
+                        )
+                    )
+                    and eligible(e)
+                    and points[b][2] == r["Native"]
                     and e["k"] == "walk"
                     and points[a][2] == r["Native"]
                     and {a, b} == {e["a"], e["b"]},
