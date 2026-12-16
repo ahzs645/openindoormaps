@@ -1,3 +1,4 @@
+import { solidRoomGaps } from "./solid-room-gaps";
 import {
   closedRoomBlocks,
   visitorWallViews,
@@ -511,14 +512,30 @@ export function PreparedProjectMapLayers({
       display.doorFootprints,
     ],
   );
+  const fitted = useMemo(
+    () =>
+      blocksOnly && lecture && wallViews
+        ? fittedLectureSurfaces(lecture, wallViews.roomOutlines)
+        : undefined,
+    [blocksOnly, lecture, wallViews],
+  );
+  const solidView = useMemo(
+    () =>
+      fitted && wallViews
+        ? solidRoomGaps(fitted.solid, wallViews.exterior)
+        : undefined,
+    [fitted, wallViews],
+  );
+  const solidWalls =
+    !showTheatreSteps && !circulationOnly ? solidView?.walls : undefined;
   const visibleWalls = useMemo(() => {
     if (!wallViews) return exposedWalls;
     if (!blocksOnly) return wallViews.detailed;
     return collection([
-      ...wallViews.exterior.features,
+      ...(solidWalls ?? wallViews.exterior).features,
       ...wallViews.panels.features,
     ]);
-  }, [blocksOnly, wallViews, exposedWalls]);
+  }, [blocksOnly, wallViews, exposedWalls, solidWalls]);
   const staticLayers = useMemo(() => {
     const {
       records,
@@ -719,18 +736,10 @@ export function PreparedProjectMapLayers({
       layers.roomBlocks,
     ],
   );
-  const fitted = useMemo(
-    () =>
-      blocksOnly && lecture && wallViews
-        ? fittedLectureSurfaces(lecture, wallViews.roomOutlines)
-        : undefined,
-    [blocksOnly, lecture, wallViews],
-  );
-  const theatreSurfaces = fitted
-    ? showTheatreSteps
-      ? fitted.steps
-      : fitted.solid
-    : lecture?.tiers;
+  const theatreSurfaces =
+    showTheatreSteps || !solidView
+      ? (fitted?.steps ?? lecture?.tiers)
+      : solidView.rooms;
   const visibleRoomSurfaces = useMemo(
     () =>
       theatreSurfaces?.features.length

@@ -120,6 +120,7 @@ export function lectureRoomDetails(
         type: "Feature",
         properties: {
           key,
+          levelId: room.levelId,
           base: p.recessTop,
           height: p.recessTop + ROOM_BLOCK_HEIGHT_METRES,
           color: "#ffce7c",
@@ -277,10 +278,14 @@ export function fittedLectureSurfaces(
       )
         continue;
       const z = inset.base + 0.025;
+      const levelId = lecture.rims.features.find((f) =>
+        inset.neighbours.includes(f.properties?.key),
+      )?.properties?.levelId;
       covers.push({
         type: "Feature",
         properties: {
           key: inset.key,
+          levelId,
           access: "staff",
           displayOnly: true,
           base: z,

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { unzipSync } from "fflate";
 import { fetchHostedProject } from "../../app/indoor-project/hosted-project.ts";
+import { solidRoomGaps } from "../../app/indoor-project/solid-room-gaps.ts";
 import pointInPolygon from "@turf/boolean-point-in-polygon";
 import {
   fittedLectureSurfaces,
@@ -145,6 +146,7 @@ async function review(scope) {
   }
   const tiers = {};
   const fittedDoors = new Set();
+  let interiorDividersRemoved = 0;
   const staffInsets = [];
   const sourceDoors = new Map(viewer?.doors?.map((d) => [d.id, d]) ?? []);
   const midpoint = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -170,7 +172,20 @@ async function review(scope) {
       scope.label,
     );
     const fitted = fittedLectureSurfaces(lecture, roomOutlines);
-    for (const cover of fitted.solid.features) {
+    const solid = solidRoomGaps(fitted.solid, exterior);
+    interiorDividersRemoved = solid.dividers;
+    // The outside and retaining walls must pass through unmodified.
+    const kept = new Set(solid.walls.features);
+    for (const f of exterior.features)
+      if (!f.properties.roomRim) assert.ok(kept.has(f), scope.label);
+    const gapCount = solid.rooms.features.length - fitted.solid.features.length;
+    assert.ok(solid.dividers ? gapCount >= 2 : gapCount === 0, scope.label);
+    for (const cover of solid.rooms.features) {
+      if (!cover.properties.key) {
+        const p = cover.properties;
+        assert.ok(p.displayOnly && p.base === p.height, scope.label);
+        continue;
+      }
       const key = cover.properties.key;
       if (cover.properties.access === "staff") {
         const p = cover.properties;
@@ -219,6 +234,7 @@ async function review(scope) {
           tierElevationsAboveSlabMetres: tiers,
           fittedTheatreDoors: fittedDoors.size,
           staffInsets,
+          interiorDividersRemoved,
         }
       : {}),
     source: source.features.length,

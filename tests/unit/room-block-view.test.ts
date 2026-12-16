@@ -1,3 +1,5 @@
+import { solidRoomGaps } from "../../app/indoor-project/solid-room-gaps";
+import contains from "@turf/boolean-point-in-polygon";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type {
@@ -432,4 +434,69 @@ test("an inset can follow existing walls but cannot bridge an open end", () => {
   assert.equal(retaining[0].properties?.height, 1);
   assert.ok(!run(8).exterior.features.some((f) => f.properties?.displayOnly));
   assert.ok(!run(8).roomOutlines.has("private"));
+});
+
+test("adjacent solid rooms leave a floor gap only along the shared partition", () => {
+  const props = { levelId: 1, base: 1, height: 1.6, displayOnly: true };
+  const left = shape(
+    { ...props, key: "left" },
+    ring(0, 0, 5, 10),
+    ring(1, 1, 2, 2),
+  );
+  const right = shape({ ...props, key: "right" }, ring(5, 0, 10, 10));
+  const rooms = collection(left, right);
+  const rim = shape(
+    { levelId: 1, roomRim: "left" },
+    ring(4.905, -0.095, 5.095, 10.095),
+  );
+  const hall = [ring(0, -0.095, 4.905, 0.095)];
+  rim.geometry.coordinates.push(hall);
+  const rear = shape({ levelId: 1 }, ring(0, 9.905, 10, 10.095));
+  const below = shape(
+    { levelId: 2, displayOnly: true },
+    ring(0, 9.905, 10, 10.095),
+  );
+  const walls = collection(rim, rear, below);
+  const before = structuredClone({ rooms, walls });
+  const view = solidRoomGaps(rooms, walls);
+  assert.equal(view.dividers, 1);
+  assert.deepEqual(view.walls.features[0].geometry.coordinates, [hall]);
+  assert.equal(view.walls.features[1], rear);
+  assert.equal(view.walls.features[2], below);
+  const [a, b, ...floor] = view.rooms.features;
+  const at = (x: number, y = 5) => [x / 111_320, y / 111_320];
+  assert.ok(contains(at(4.9), a) && contains(at(5.1), b));
+  assert.ok(!contains(at(4.95), a) && !contains(at(5.05), b));
+  assert.ok(!contains(at(1.5, 1.5), a));
+  assert.equal(floor.length, 2);
+  for (const patch of floor) {
+    assert.equal(patch.properties?.displayOnly, true);
+    assert.equal(patch.properties?.base, patch.properties?.height);
+    assert.equal(patch.properties?.key, undefined);
+  }
+  for (const x of [4.95, 5.05])
+    assert.ok(floor.some((f) => contains(at(x), f)));
+  assert.deepEqual({ rooms, walls }, before);
+});
+
+test("a different level, an open passage, a void and an incomplete cut keep the whole wall", () => {
+  const props = { levelId: 1, base: 1, height: 1.6, displayOnly: true };
+  const a = shape({ ...props, key: "A" }, ring(0, 0, 5, 10));
+  const b = { ...props, key: "B" };
+  const walls = collection(
+    shape({ roomRim: "A", levelId: 1 }, ring(4.905, 0, 5.095, 10)),
+  );
+  for (const other of [
+    shape({ ...b, levelId: 2 }, ring(5, 0, 10, 10)),
+    shape(b, ring(5.05, 0, 10, 10)),
+    shape(b, ring(5, 0, 10, 10), ring(5.01, 7, 5.09, 8)),
+    shape(b, ring(5, 0, 5.095, 10)),
+    shape(b, ring(0, 0, 5, 10)),
+  ]) {
+    const rooms = collection(a, other);
+    const view = solidRoomGaps(rooms, walls);
+    assert.equal(view.dividers, 0);
+    assert.equal(view.walls, walls);
+    assert.equal(view.rooms, rooms);
+  }
 });
