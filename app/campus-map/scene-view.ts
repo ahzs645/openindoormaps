@@ -204,7 +204,10 @@ export function createCampusView(
           liftPositions.some(
             ([x, y]) => Math.abs(x - left) < 49 && Math.abs(y - b) < 26,
           );
+        // At close range, give adjacent door and reception numbers a
+        // second row with a leader instead of losing the later one.
         const roomRows = besideLift ? [b - 30, b + 30] : [b];
+        if (!besideLift && camera.zoom >= 16) roomRows.push(b + 27, b - 27);
         const row = (shown ? roomRows : [b, b - 29, b + 29]).find(
           (v) =>
             v >= 8 &&
@@ -229,6 +232,27 @@ export function createCampusView(
         }
         drawText(shown ? n : "Building " + n, left, row, !shown);
         hits.push({ x: left, y: row, text: n, point });
+      }
+    }
+    // Captions never enter the hit list, search or route directory.
+    if (shown && camera.zoom >= Math.min(6, Math.min(w, h) / 80)) {
+      for (const note of info.floors[level].notes) {
+        const cutaway = note.type === "cutaway";
+        const [a, b] = project([note.x / 1000, note.y / 1000, note.z / 1000]);
+        const radius = cutaway ? 76 : 32;
+        if (a < radius || a > w - radius) continue;
+        const row = (cutaway ? [b, b - 23, b + 23] : [b, b - 24, b + 24]).find(
+          (v) =>
+            v >= 12 &&
+            v <= h - 12 &&
+            !hits.some(
+              (t) => Math.abs(t.x - a) < radius + 32 && Math.abs(t.y - v) < 24,
+            ) &&
+            !liftPositions.some(
+              ([x, y]) => Math.abs(x - a) < radius + 19 && Math.abs(y - v) < 27,
+            ),
+        );
+        if (row !== undefined) drawText(note.text, a, row, false);
       }
     }
     if (journey && shown) {

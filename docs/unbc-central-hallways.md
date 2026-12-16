@@ -39,10 +39,9 @@ Choose **Simple 2D** from the atlas or the 3D map, or open
 as 3D with an overhead camera. **2D map** retains the original detailed SVG
 atlas. A trip stays active while switching between Simple 2D and 3D.
 
-**Map key** explains the retail floor tint, dining labels and elevator
-symbols. A number can identify a point in a shared walking space. 07-240
-has an independent atlas cell up to the Flexiglide frontage. 07-301 and
-07-312 share an open cell with 07-302 and keep point labels. A shutter
+**Map key** explains retail, dining and elevator symbols. A number can
+identify a point in a shared walking space. Raised shapes show destinations
+at a schematic height. An open frontage can still be passable. A shutter
 selection proposal does not establish a physical barrier or operating hours.
 
 The simplified drawing uses the prepared native floor faces, their holes,
@@ -50,8 +49,8 @@ room blocks and wall geometry. Use the same `isDisplayPassage` decision as
 the visitor. A reviewed hallway or atrium takes priority over names such
 as Lounge, Coffee or Computer Lab. A mixed face can have a non-circulation
 primary owner. Check all eligible members before choosing the floor colour.
-Use a pale blue fill for walking surfaces, including skywalks. Only a
-separate, checked atlas room cell may split the colour of such a surface. Never paint or subdivide
+Use a pale blue fill for walking surfaces, including skywalks. Use
+checked atlas boundaries for destination colours. Never paint or subdivide
 a floor using a reference contour. Intersect passage references with their
 supporting native face only to place numbers. Keep restricted areas, stairs
 and recessed theatres separate.
@@ -78,7 +77,7 @@ route endpoint. Neither establishes a closed volume or permission to enter.
 
 - Match the key, number and physical level. A one-to-one match requires 98%
   overlap relative to each footprint, including holes. 08-127 and 04-333
-  keep flat room colours pending volume review. 08-129 keeps its raised lab.
+  now have schematic tops. 08-129 keeps its native lab block.
 - The previous hallway rule coloured all 30 members of the bookstore's
   native region blue. A marker-only test enforced the regression. Where a
   hallway also supports separate named atlas cells, clip those cells to
@@ -101,6 +100,39 @@ route endpoint. Neither establishes a closed volume or permission to enter.
   nine groups include both Building 10 lifts on Floors 1–4. Only a verified
   public destination, such as 09-218-1, can also supply a numbered stop.
   No marker fills a shaft or establishes wheelchair access.
+
+### Concourse and room display
+
+The exporter used to leave an unnumbered floor finish neutral even inside
+a hallway. Check for a public passage owner in the atlas on the same level.
+Require 99.5% coverage of the anonymous face, exclude staff areas, slabs
+and recesses, and recolour only that face. This restores the passage past
+04-122 between 04-123 and 07-163 and the approaches beside 07-148.
+The existing 04-123 to 07-163 route measures 10.81 m in all three profiles.
+
+The native visitor omits raised blocks pending enclosure review. For the
+simplified views only, add 0.575 m of schematic height to supported atlas
+destinations. Use the intersection with the existing finished floor and
+retain holes. Never derive access, real walls or a new route from a coloured
+top. In the current export 125 shapes represent 146 numbered records.
+Shared suites have one perimeter and keep separate eligible stops.
+
+- The 07-240 atlas cell follows the Flexiglide frontage. The dining cell
+  includes 07-301, 07-312, 07-300, 07-302 and the stair. Trace its perimeter
+  between the spiral stair return and opposite column for one dining and
+  pickup shape. This display seam is a presentation choice. Keep the
+  vestibule, corridor and stair outside it. Preserve the original check
+  for permission to approach 07-301.
+- 06-370, 06-372 and 06-376 share an atlas face containing reception and
+  an open work area. The NUGSS suite caption is user supplied. It has no
+  tap target or routing alias. Keep the 06-388 vestibule blue. A room can
+  have a shape without a public route stop, as with 06-356 and 06-358.
+- The second 06-213 entry is an overhead reference. In **Solid rooms**
+  show the lecture theatre on Floor 2 and a muted view down through the
+  actual slab opening on Floor 3. The cutaway uses the measured height
+  difference and a simplified backdrop. It adds no floor-level triangles
+  across the opening. **Theatre steps** adds the seating run over the
+  backdrop and hides the raised theatre top on Floor 2. Ordinary stairs remain available in either view.
 
 The source stair export omitted seating context on several flights. Drawing
 all treads in the shared mesh made them visible even in **Solid rooms**.
@@ -129,7 +161,7 @@ and the campus outline. They verify the following properties.
 
 - Each storey has its original roof and side colours, with no duplicate
   side triangles or walls spanning more than one band.
-- The 292 distinct numbered pathways and 10 other reviewed open spaces
+- The 292 distinct numbered pathways and eight other reviewed open spaces
   have a label at the floor elevation with light blue walking space below it.
 - The crossing between the two wings of Building 10 stays visible and
   routable on Floors 1–4. There is no basement crossing at that location.
@@ -138,13 +170,12 @@ and the campus outline. They verify the following properties.
 - The bookstore and simulation rooms retain their own floor colours and
   corridor-side arrivals. Check all 32 elevator markers on the actual
   walking surface at the graph elevation, including four uncertain stops.
-- Against `49f3ae3` the colour partitions split existing horizontal triangles
-  at atlas boundaries. Raised volumes, facade geometry and navigation stay
-  unchanged. The basement and campus overview remain byte-identical.
-  A second digest checks all vertical and sloped triangles separately so a
-  paint update cannot silently replace a recessed perimeter. The tests hash
-  expanded triangle coordinates in millimetres after
-  sorting triangles, independent of draw order and vertex sharing.
+- The manifest records the start and end indices of the schematic additions.
+  Compare those triangles separately from all original floor, room and
+  facade geometry. Retain the original full and vertical geometry digests
+  for every level. The tests hash expanded triangle coordinates in
+  millimetres after sorting, independent of draw order and vertex sharing.
+  The campus overview and route directory stay byte-identical.
 
 The approved numbers and geometry digests live in
 `tests/fixtures/campus-pathways.json`. Keep them independent of the exporter.

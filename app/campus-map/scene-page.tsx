@@ -441,13 +441,14 @@ export default function CampusScenePage() {
               {Object.entries(scene.colors).map(([name, color]) => (
                 <div key={name}>
                   <i style={{ background: color }} />
-                  {name === "retail" ? "Retail" : "Dining label"}
+                  {name === "retail" ? "Retail" : "Dining"}
                 </div>
               ))}
               <p>
-                Numbers on shared pathways mark locations. Flat colours show
-                room use. Tap ↑↓ for an elevator name. Check service at amber
-                markers and verify access on site.
+                Numbers on shared pathways mark locations. Raised colours show
+                room use. Open fronts can still be passable. Tap ↑↓ for an
+                elevator name. Check service at amber markers and verify access
+                on site.
               </p>
             </div>
           </details>

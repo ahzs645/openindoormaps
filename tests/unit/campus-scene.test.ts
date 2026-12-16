@@ -153,3 +153,35 @@ test("Atlas doors keep their original corridor arrivals across room display chan
   // 10-1046 shares the office footprint but has no public route stop.
   assert.ok(!places.some((p) => p.number === "10-1046"));
 });
+
+test("Concourse routes, suite approaches and permission checks survive schematic room display", () => {
+  const solve = makeCentralSolver(data);
+  const key = (n: string) => places.find((p) => p.number === n)!.key;
+  for (const mode of ["walk", "nosteps", "strict"] as const) {
+    for (const [a, b, m] of [
+      ["04-123", "07-163", 10.81],
+      ["06-388", "06-370", 2.97],
+      ["06-388", "06-390", 4.14],
+      ["06-214", "06-213", 14.18],
+    ] as const) {
+      const trip = solve({ from: key(a), to: key(b), closed: [], mode });
+      if ("error" in trip) assert.fail(trip.error);
+      assert.equal(Number(trip.path.metres.toFixed(2)), m, b);
+    }
+    const dining = solve({
+      from: key("07-236"),
+      to: key("07-301"),
+      mode,
+      closed: [],
+    });
+    assert.ok("error" in dining && /permission/i.test(dining.error));
+  }
+  const pickup = solve({
+    from: key("07-236"),
+    to: key("07-312"),
+    mode: "walk",
+    closed: [],
+  });
+  if ("error" in pickup) assert.fail(pickup.error);
+  assert.equal(pickup.path.metres.toFixed(2), "64.20");
+});

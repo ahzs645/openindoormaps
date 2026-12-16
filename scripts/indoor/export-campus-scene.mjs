@@ -8,6 +8,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { gunzipSync, gzipSync } from "node:zlib";
+import clip from "polygon-clipping";
 import { Color } from "three";
 import { campusLifts } from "./campus-lifts.ts";
 import {
@@ -28,6 +29,7 @@ import {
   drawingPoint,
   exposedTiers,
   triangles,
+  polygonArea,
   markerColors,
 } from "./campus-drawing.ts";
 import maplibre from "maplibre-gl";
@@ -112,6 +114,9 @@ const roomFace = atlasRoomFaces(
   graph.graph,
   (p) => drawingPoint(model(p)),
 );
+const dining = roomFace.diningArea();
+assert(dining, "Review the cafeteria display seam against the current atlas");
+const roomRise = 0.575;
 const pathwayColor = "#dcebf2";
 // These tints describe use once the atlas has supplied a verified cell.
 // One shared suite gets one tint, regardless of which member is first.
@@ -186,6 +191,20 @@ function prepareFloor(areas, records, raised, platforms) {
     (r) =>
       directory.has(r.key) && r.walkable && !r.stair && r.access !== "staff",
   );
+  const relief = [];
+  const hallways = new Set(eligible.filter(isPathway).map((r) => r.key));
+  let approaches = 0;
+  function addRelief(p, footprint, color, keys) {
+    if (!footprint.length) return;
+    const names = keys.map((k) => byKey.get(k).number);
+    const theatre =
+      p.levelId === 694 && names.length === 1 && names[0] === "06-213";
+    const suite =
+      p.levelId === 1487353 &&
+      names.slice().sort().join() === "06-370,06-372,06-376";
+    relief.push({ footprint, color, keys, base: p.floorTop, theatre, suite });
+    console.log("Relief", names.join(" "));
+  }
   const members = new Map(eligible.map((r) => [r.key, r]));
   for (const r of eligible) {
     if (isPathway(r))
@@ -201,6 +220,20 @@ function prepareFloor(areas, records, raised, platforms) {
   const references = new Map();
   const features = areas.features.map((feature) => {
     const p = feature.properties;
+    if (
+      !p.roomKeys?.length &&
+      p.nativePhysical &&
+      !p.restricted &&
+      p.access !== "staff" &&
+      !p.nativeFloor &&
+      !p.circulation &&
+      !Number.isFinite(p.recessTop) &&
+      Number.isFinite(p.floorTop) &&
+      roomFace.passage(p.levelId, parts(feature.geometry), hallways)
+    ) {
+      approaches++;
+      return { ...feature, properties: { ...p, circulation: true } };
+    }
     if (
       !p.roomKeys?.length ||
       p.restricted ||
@@ -238,6 +271,14 @@ function prepareFloor(areas, records, raised, platforms) {
       const room = rooms[0];
       face = parts(feature.geometry);
       let point = matchingRoomPoint(face, room.rings);
+      if (point && !raised.has(p.key)) {
+        addRelief(
+          p,
+          clip.intersection(face, room.rings),
+          roomUseColor(room.name, p.color),
+          [p.key],
+        );
+      }
       // The atlas can group an upper platform with an adjoining support
       // room. Check their union, but keep each native floor and its owner.
       if (!point && !raised.has(p.key))
@@ -284,6 +325,13 @@ function prepareFloor(areas, records, raised, platforms) {
             rings: room.rings,
             color: new Color(atlasTint(room)).getHex(),
           }));
+          for (const room of paint)
+            addRelief(
+              p,
+              clip.intersection(face, room.rings),
+              atlasTint(room),
+              room.owners,
+            );
           if (!open && tiles.length === 1)
             flatColors.set(p.nativeRegionId, tiles[0].color);
           else divided.set(p.nativeRegionId, tintTriangles(tiles));
@@ -301,6 +349,36 @@ function prepareFloor(areas, records, raised, platforms) {
           );
         }
       }
+    }
+    if (
+      p.levelId === 311 &&
+      p.nativePhysical &&
+      dining.owners.every(
+        (k) =>
+          p.roomKeys.includes(k) &&
+          members.has(k) &&
+          markerKind(members.get(k)) === "dining" &&
+          !raised.has(k),
+      )
+    ) {
+      face ??= parts(feature.geometry);
+      const entries = dining.owners.map((key, i) => ({
+        ...dining,
+        point: dining.points[i],
+        name: byKey.get(key).name,
+      }));
+      assert(
+        atlasRoomPaint(face, entries, false),
+        "Unsupported cafeteria footprint",
+      );
+      addRelief(
+        p,
+        clip.intersection(face, dining.rings),
+        markerColors.dining,
+        dining.owners,
+      );
+      for (const [i, key] of dining.owners.entries())
+        anchors.set(key, { point: dining.points[i], height: p.floorTop });
     }
     let passage = false;
     const owners = p.roomKeys.flatMap((key) => {
@@ -340,7 +418,9 @@ function prepareFloor(areas, records, raised, platforms) {
     if (!passage || p.circulation) return feature;
     return { ...feature, properties: { ...p, circulation: true } };
   });
+  console.log("Atlas approaches", approaches);
   return {
+    relief,
     references,
     surfaces: { ...areas, features },
     flatColors,
@@ -366,6 +446,26 @@ class Paint {
       this.vertices.push(...p);
     }
     this.indices.push(id);
+  }
+  // Schematic relief belongs to the map only. Its index range is
+  // independent of the native floor mesh and of every routing surface.
+  relief({ footprint, base, color }, height = base + roomRise) {
+    const top = new Color(color),
+      side = top.clone().multiplyScalar(0.7).getHex();
+    const emit = ([x, y], z, c) => this.vertex(x / 1000, y / 1000, z, c);
+    triangles(footprint, (p) => emit(p, height, top.getHex()));
+    for (const poly of footprint)
+      for (const ring of poly)
+        for (let i = 1; i < ring.length; i++) {
+          const a = ring[i - 1],
+            b = ring[i];
+          emit(a, base, side);
+          emit(b, base, side);
+          emit(b, height, side);
+          emit(a, base, side);
+          emit(a, height, side);
+          emit(b, height, side);
+        }
   }
   surfaces(fc, kind, perimeters, flatColors, divided) {
     // The precision mesh retains only the paint key. Use the physical
@@ -538,6 +638,68 @@ const info = {
 };
 const buildings = new Map();
 let outline;
+let auditorium;
+function theatreBelow(areas, seating, paint, datum) {
+  // The upper label is not another destination. The lower room, the
+  // descending seating run and a hole in this exact slab must coincide.
+  const tread = seating.find(
+    (t) => t.properties.runElementId === 1779476 && t.properties.descending,
+  );
+  if (!tread) return [];
+  assert(auditorium);
+  const slab = areas.features.find(
+    (f) =>
+      f.properties.nativeFloor &&
+      f.properties.levelId === 1487353 &&
+      f.properties.nativeFloorId === 1779842,
+  );
+  assert(slab);
+  const pieces = parts(slab.geometry);
+  // Seal millimetre tessellation seams inward for this backdrop only.
+  // Never extend the open area through any part of the supporting floor.
+  const shifted = (dx, dy) =>
+    pieces.map((poly) => poly.map((r) => r.map(([x, y]) => [x + dx, y + dy])));
+  const merged = clip.union(
+    pieces,
+    shifted(2, 2),
+    shifted(-2, -2),
+    shifted(2, -2),
+    shifted(-2, 2),
+  );
+  const openings = merged
+    .flatMap((poly) => poly.slice(1).map((r) => [r]))
+    .filter(
+      (p) =>
+        polygonArea(p) > 300e6 &&
+        polygonArea(p) < 330e6 &&
+        clip.intersection(p, parts(tread.geometry)).length,
+    );
+  assert.equal(openings.length, 1, "Review the theatre opening");
+  const footprint = clip.difference(openings, pieces);
+  const stage = clip.intersection(footprint, auditorium.footprint);
+  const point = referencePoint(footprint, openings[0]);
+  assert(stage.length && point);
+  const lower =
+    auditorium.base +
+    (auditorium.datum - datum) * shell.alignment.verticalMetresPerFoot;
+  const rim = slab.properties.floorTop;
+  assert(rim - lower > 4 && rim - lower < 5);
+  // A cutaway of the auditorium at the floor below. No top at hall
+  // height, no pick target, and no added floor or route in the model.
+  paint.relief({ footprint, base: rim, color: 0xe7dac3 }, lower);
+  triangles(stage, ([x, y]) =>
+    paint.vertex(x / 1000, y / 1000, lower + 0.015, 0xf1e7d3),
+  );
+  return [
+    {
+      type: "cutaway",
+      text: "Theatre below · Floor 2",
+      x: Math.round(point[0]),
+      z: -Math.round(point[1]),
+      y: round((rim + lower) / 2),
+    },
+  ];
+}
 for (const scope of manifest.scopes) {
   const id = campusFloorForLevels(scope.levelIds);
   // The combined reference view duplicates occupied levels and includes
@@ -571,12 +733,8 @@ for (const scope of manifest.scopes) {
     display.doorFootprints,
   );
   console.log(id, "Theatre platforms", platforms.length);
-  const { references, surfaces, flatColors, anchors, divided } = prepareFloor(
-    d.areas,
-    display.records,
-    raised,
-    platforms,
-  );
+  const { relief, references, surfaces, flatColors, anchors, divided } =
+    prepareFloor(d.areas, display.records, raised, platforms);
   paint.surfaces(
     surfaces,
     "floor",
@@ -635,7 +793,31 @@ for (const scope of manifest.scopes) {
   );
   const walls = supportedWalls(d.walls.features);
   if (!d.theatres) paint.prism(walls);
+  const reliefStart = paint.indices.length;
+  for (const room of relief) if (!room.theatre) paint.relief(room);
+  const notes = theatreBelow(d.areas, seating, paint, datum);
   const common = paint.indices.length;
+  for (const room of relief)
+    if (room.theatre) {
+      auditorium = { ...room, datum };
+      paint.relief(room);
+    }
+  // User-supplied suite name, separate from the official atlas numbers
+  // and destination search. Do not assign the tenant to a specific room.
+  for (const room of relief.filter((r) => r.suite)) {
+    const [part] = room.footprint
+      .slice()
+      .sort((a, b) => polygonArea(b) - polygonArea(a));
+    const [x, y] = referencePoint(room.footprint, part);
+    notes.push({
+      type: "suite",
+      text: "NUGSS",
+      x: Math.round(x),
+      z: -Math.round(y),
+      y: round(room.base + roomRise),
+    });
+  }
+  const reliefEnd = paint.indices.length;
   if (d.theatres) {
     paint.prism(supportedWalls(d.theatres.solidWalls.features));
     paint.surfaces(d.theatres.solid, "room");
@@ -652,6 +834,8 @@ for (const scope of manifest.scopes) {
       f.properties.height,
     ]),
   );
+  for (const room of relief)
+    for (const key of room.keys) levels.set(key, room.base + roomRise);
   // A campus number may have two stops on the same level. Keep a tap
   // bound to the public place that actually supplied the displayed number.
   const seen = new Set();
@@ -668,7 +852,7 @@ for (const scope of manifest.scopes) {
     paint.labels.push([
       number,
       Math.round(x),
-      round(ref.height),
+      round(levels.get(ref.key) ?? ref.height),
       -Math.round(y),
     ]);
     if (ref.kind) info.markers.push({ floor: id, number, kind: ref.kind });
@@ -745,6 +929,8 @@ for (const scope of manifest.scopes) {
     hash: paint.save(id, common, solidEnd),
     datum,
     lifts,
+    relief: [reliefStart, reliefEnd],
+    notes,
     steps: !!d.theatres || seating.length > 0,
   };
   outline ??= d.buildings;

@@ -42,7 +42,7 @@
   ],
   "floors": {
     "1": {
-      "hash": "165c6b0f8127fcaeefdfbe89be1bd3d342707dd429b57b8d1e8cbe6f3d9a5ac5",
+      "hash": "f382b8888e18a6bad49605e36c54ce5647b3e3f29a206bc08aa2ca64a070354e",
       "datum": -3.2808398950131235,
       "lifts": [
         {
@@ -109,10 +109,15 @@
           "uncertain": true
         }
       ],
+      "relief": [
+        617433,
+        648003
+      ],
+      "notes": [],
       "steps": true
     },
     "2": {
-      "hash": "96060c49d2dbfbf92d736f89565eb9eb364a9ca75dd28f7937e8777641852f95",
+      "hash": "db344bdb6c15708c68a4a8d54a0d37bbd1c459752c9d90eb639aed410eeebd8f",
       "datum": 14.435695538057743,
       "lifts": [
         {
@@ -179,10 +184,15 @@
           "uncertain": true
         }
       ],
+      "relief": [
+        455814,
+        477645
+      ],
+      "notes": [],
       "steps": true
     },
     "3": {
-      "hash": "d8f7247c3d1fe4c255e5374dbd28a722d2f81c85d59fe1c6557f7773ca53122a",
+      "hash": "542cbda9b8540b85e275c1f99af6961f101e81d07621abcb18107930cccc8428",
       "datum": 24.278215223097114,
       "lifts": [
         {
@@ -242,10 +252,30 @@
           "uncertain": true
         }
       ],
+      "relief": [
+        297546,
+        310419
+      ],
+      "notes": [
+        {
+          "type": "cutaway",
+          "text": "Theatre below · Floor 2",
+          "x": -18899,
+          "z": 117739,
+          "y": -635
+        },
+        {
+          "type": "suite",
+          "text": "NUGSS",
+          "x": -60125,
+          "z": 125192,
+          "y": 2300
+        }
+      ],
       "steps": true
     },
     "4": {
-      "hash": "052fe8be3d96c170d33d4ff584babd64240ba04e34164903ae0180f868f75324",
+      "hash": "32d200536ba9fab797b881879c6a8c3a232c96df635c499116ba080a53916905",
       "datum": 34.120734908136484,
       "lifts": [
         {
@@ -291,12 +321,22 @@
           "uncertain": false
         }
       ],
+      "relief": [
+        264744,
+        277482
+      ],
+      "notes": [],
       "steps": false
     },
     "B": {
-      "hash": "143eddd31078b6c4bf8714d491c276b0d93bdc8e239dddc55fc8ff5d8c69d5b4",
+      "hash": "83e1d5c808fb19cec81211483a7f4e9c4915d780a3d91050d43b8e62108a66c9",
       "datum": -7.217847769028872,
       "lifts": [],
+      "relief": [
+        4320,
+        4740
+      ],
+      "notes": [],
       "steps": false
     }
   },

@@ -48,6 +48,11 @@ export function atlasRoomFaces(
     "Detailed atlas and route directory disagree",
   );
   const places: Place[] = JSON.parse(network.toString()).places;
+  const paths = new Map<
+    number,
+    { rings: Polygon; owners: string[]; bounds: number[] }[]
+  >();
+  let dining: { cell: Cell; members: Place[] } | undefined;
   const matches = new Map<
     string,
     { cell: Cell; levelId: number; place: Place; owners: string[] }
@@ -58,17 +63,48 @@ export function atlasRoomFaces(
     for (const cell of cells) {
       const level = /^N(\d+)-/.exec(cell.ref);
       const members = cell.members.map((i) => places[i]);
-      // A mixed hallway/room footprint still describes open circulation.
-      // A shared suite must retain every owner and has no internal partition.
       if (
         !level ||
         members.length === 0 ||
-        !members.every(
-          (p) =>
-            p?.face === cell.ref &&
-            p.kind ===
-              (members.length === 1 ? "Named space" : "Shared footprint"),
-        )
+        !members.every((p) => p?.face === cell.ref)
+      )
+        continue;
+      const levelId = Number(level[1]);
+      if (cell.ref === "N311-20ed0fd93e3d") dining = { cell, members };
+      // The atlas can group a passage with disconnected finish faces that
+      // have no source label. Require a real hallway owner on this level.
+      const aliases = members.filter((p) => p.kind === "Hallway alias");
+      if (
+        aliases.length > 0 &&
+        !members.some((p) => p.kind === "Named space")
+      ) {
+        const list = paths.get(levelId) ?? [];
+        const rings = cell.rings.map((r) => r.map(project));
+        const xs = rings[0].map((p) => p[0]),
+          ys = rings[0].map((p) => p[1]);
+        list.push({
+          rings,
+          owners: aliases.map((p) => p.key),
+          bounds: [
+            Math.min(...xs),
+            Math.min(...ys),
+            Math.max(...xs),
+            Math.max(...ys),
+          ],
+        });
+        paths.set(levelId, list);
+      }
+      // A mixed hallway/room footprint still describes open circulation.
+      // A shared suite must retain every owner and has no internal partition.
+      const suite =
+        members.length > 1 &&
+        members.every(
+          (p) => p.kind === "Shared footprint" || p.kind === "Open area",
+        ) &&
+        members.some((p) => p.kind === "Shared footprint");
+      if (
+        !suite &&
+        !(members.length === 1 && members[0].kind === "Named space")
       )
         continue;
       const owners = members.map((p) => p.key);
@@ -86,7 +122,7 @@ export function atlasRoomFaces(
       }
     }
   }
-  return (key: string, number: string, levelId: number) => {
+  function lookup(key: string, number: string, levelId: number) {
     const match = matches.get(key);
     if (!match || match.place.n !== number || match.levelId !== levelId) return;
     const { cell, place, owners } = match;
@@ -98,7 +134,72 @@ export function atlasRoomFaces(
       point: project([place.xy[0], -place.xy[1]]),
       rings: cell.rings.map((r) => r.map(project)),
     };
-  };
+  }
+  function passage(level: number, face: MultiPolygon, eligible: Set<string>) {
+    // Never extend a floor. Only tint a whole, unassigned finish face
+    // when its area lies inside the same checked atlas hallway.
+    const area = sum(face);
+    if (area < 10_000) return false;
+    const [x, y] = face[0][0][0];
+    return (
+      paths
+        .get(level)
+        ?.some(
+          ({ rings, owners, bounds: [l, b, r, t] }) =>
+            x >= l - 2 &&
+            x <= r + 2 &&
+            y >= b - 2 &&
+            y <= t + 2 &&
+            owners.some((k) => eligible.has(k)) &&
+            sum(clip.intersection(face, rings)) >= 0.995 * area,
+        ) ?? false
+    );
+  }
+  // This specific atlas cell ends at the cafeteria shutter, but also
+  // includes a corridor, vestibule and stairs. Keep their side of the
+  // opening clear. Follow the atlas perimeter between the stair return
+  // and the opposite column, keeping all its existing holes. The single
+  // closing edge is a display seam only. Fail closed on any atlas change.
+  function diningArea() {
+    if (!dining) return;
+    const { cell, members } = dining;
+    const [outline, ...holes] = cell.rings;
+    if (
+      members
+        .map((p) => p.n)
+        .sort()
+        .join(",") !== "07-300,07-301,07-302,07-312,07-S204"
+    )
+      return;
+    const from = outline.findIndex(
+      ([x, y]) => x === 97.110_742 && y === -18.401_165,
+    );
+    const to = outline.findIndex(
+      ([x, y]) => x === 97.168_323 && y === -31.952_606,
+    );
+    if (from === -1 || to <= from) return;
+    const inside = clip.intersection(cell.rings, [
+      [...outline.slice(from, to + 1), outline[from]],
+    ]);
+    const [main] = inside.sort((a, b) => polygonArea(b) - polygonArea(a));
+    if (!main || holes.length !== 7) return;
+    const owners = members.filter((p) => p.n === "07-301" || p.n === "07-312");
+    if (
+      !members.every(
+        (p) =>
+          nativePlanarPointInParts([p.xy[0], -p.xy[1]], [main]) ===
+          owners.includes(p),
+      )
+    )
+      return;
+    return {
+      owners: owners.map((p) => p.key),
+      rings: main.map((r) => r.map(project)),
+      ref: cell.ref,
+      points: owners.map((p) => project([p.xy[0], -p.xy[1]])),
+    };
+  }
+  return Object.assign(lookup, { passage, diningArea });
 }
 
 type Room = NonNullable<ReturnType<ReturnType<typeof atlasRoomFaces>>>;

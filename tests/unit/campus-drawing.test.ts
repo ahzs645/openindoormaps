@@ -178,14 +178,14 @@ function geometryDigest({
 
 // Inspect triangles at the displayed point and elevation. A neutral legend
 // or an unused palette entry alone cannot prove that the pathway is clear.
-function floorColors(scene: SceneData, label: Label) {
-  const { colors, indices, common, positions } = scene;
+function floorColors(scene: SceneData, label: Label, end = scene.common) {
+  const { colors, indices, positions } = scene;
   const [, x, y, z] = label;
   const hits = new Set<number>();
   const mm = (k: number) => Math.round(positions[k] * 1000);
   const side = (s: number, t: number) =>
     (mm(t) - mm(s)) * (z - mm(s + 2)) - (mm(t + 2) - mm(s + 2)) * (x - mm(s));
-  for (let i = 0; i < common; i += 3) {
+  for (let i = 0; i < end; i += 3) {
     const a = indices[i] * 3,
       b = indices[i + 1] * 3,
       c = indices[i + 2] * 3;
@@ -233,7 +233,30 @@ for (const [id, expected] of Object.entries(reviewed)) {
       // A colour split is allowed to subdivide horizontal surfaces only.
       // Compare every sloped or vertical triangle with the pre-atlas export
       // independently, including the native perimeter of a theatre recess.
-      const { positions, indices } = scene;
+      const { positions } = scene;
+      const [start, end] =
+        manifest.floors[id as keyof typeof manifest.floors].relief;
+      assert.ok(
+        start >= 0 &&
+          start <= scene.common &&
+          scene.common <= end &&
+          end <= scene.solidEnd &&
+          !(start % 3) &&
+          !(end % 3),
+      );
+      // Compare both ranges independently. The original checksums cover
+      // every native triangle, including the optional stair and wall sets.
+      const indices = new Uint32Array(scene.indices.length - (end - start));
+      indices.set(scene.indices.subarray(0, start));
+      indices.set(scene.indices.subarray(end), start);
+      assert.equal(
+        geometryDigest({
+          positions,
+          indices: scene.indices.subarray(start, end),
+        }),
+        expected.reliefGeometry,
+        "Review changes to the schematic room tops, sides and cutaway",
+      );
       const sides: number[] = [];
       for (let i = 0; i < indices.length; i += 3) {
         const a = indices[i],
@@ -249,7 +272,7 @@ for (const [id, expected] of Object.entries(reviewed)) {
         "Changed a non-horizontal face",
       );
       assert.equal(
-        geometryDigest(scene),
+        geometryDigest({ positions, indices }),
         expected.nativeGeometry,
         "Review the native floor and wall changes before replacing the reference",
       );
@@ -462,30 +485,47 @@ test("The same skywalk is painted right across all four occupied storeys", () =>
   );
 });
 
-test("Flat rooms keep their floor height and use, and existing lab blocks stay raised", () => {
+test("Matched destinations stand above the floor, with the original colours and correct labels", () => {
   for (const [id, cases] of [
     [
       "1",
       [
-        ["07-240", 1025, 0xea_b9_d4],
-        ["10-1040", 2025, 0xdc_d7_ed],
-        ["10-1586", 2025, 0xbd_e5_ef],
-        ["10-1590", 2025, 0xbb_a9_e6],
+        ["07-240", 1600, 0xea_b9_d4],
+        ["07-301", 1600, 0xf7_ce_a0],
+        ["07-312", 1600, 0xf7_ce_a0],
+        ["10-1040", 2600, 0xdc_d7_ed],
+        ["10-1586", 2600, 0xbd_e5_ef],
+        ["10-1590", 2600, 0xbb_a9_e6],
         ["09-218-1", 25, 0xdc_eb_f2],
-        ["08-127", 2025, 0xbb_a9_e6],
+        ["08-127", 2600, 0xbb_a9_e6],
         ["08-129", 2600, 0xbb_a9_e6],
-        ["04-155", 1025, 0xc9_b9_ed],
-        ["04-157", 1025, 0xf1_f2_f4],
+        ["04-155", 1600, 0xc9_b9_ed],
+        ["04-157", 1600, 0xf1_f2_f4],
         ["07-212", 1600, 0xff_ce_7c],
         ["07-238", 1600, 0xff_ce_7c],
       ],
     ],
-    ["2", [["06-213", 25, 0xff_ce_7c]]],
+    [
+      "2",
+      [
+        ["06-213", 600, 0xff_ce_7c],
+        ["06-205", 600, 0xff_ce_7c],
+        ["06-212", 600, 0xf1_f2_f4],
+      ],
+    ],
     [
       "3",
       [
-        ["04-333", 25, 0xbb_a9_e6],
-        ["04-337", 25, 0xf1_f2_f4],
+        ["06-350", 2300, 0xf1_f2_f4],
+        ["06-354", 2300, 0xf1_f2_f4],
+        ["06-370", 2300, 0xdc_d7_ed],
+        ["06-372", 2300, 0xdc_d7_ed],
+        ["06-376", 2300, 0xdc_d7_ed],
+        ["06-388", 1725, 0xdc_eb_f2],
+        ["06-390", 2300, 0xff_db_95],
+        ["06-397", 2300, 0xff_db_95],
+        ["04-333", 600, 0xbb_a9_e6],
+        ["04-337", 600, 0xf1_f2_f4],
       ],
     ],
   ] as const) {
@@ -494,9 +534,74 @@ test("Flat rooms keep their floor height and use, and existing lab blocks stay r
       const point = scene.labels.find((l) => l[0] === number);
       assert.ok(point, number);
       assert.equal(point[2], height, number);
-      assert.deepEqual(floorColors(scene, point), [color], number);
+      assert.deepEqual(
+        floorColors(scene, point, scene.solidEnd),
+        [color],
+        number,
+      );
     }
   }
+});
+
+test("Unnumbered floor at the 04–07 doors and along the 07-148 offices matches the atlas hallway", () => {
+  const scene = floorDrawing("1");
+  for (const [x, z] of [
+    [-4983, -8745],
+    [6566, 20_915],
+    [7974, 25_707],
+    [9358, 30_507],
+  ]) {
+    assert.deepEqual(floorColors(scene, ["approach", x, 1025, z]), [
+      0xdc_eb_f2,
+    ]);
+    assert.deepEqual(floorColors(scene, ["approach", x, 1600, z]), []);
+  }
+  // The structural column between two approaches is outside the walking cell.
+  assert.deepEqual(floorColors(scene, ["column", 7222, 1025, 23_348]), [
+    0xf7_f7_f5,
+  ]);
+});
+
+test("The dining display stops before the vestibule, circulation and spiral stair", () => {
+  const scene = floorDrawing("1");
+  for (const n of ["07-300", "07-302"]) {
+    const label = scene.labels.find((p) => p[0] === n)!;
+    assert.equal(label[2], 1025);
+    assert.deepEqual(floorColors(scene, label), [0xdc_eb_f2]);
+    assert.deepEqual(floorColors(scene, [n, label[1], 1600, label[3]]), []);
+  }
+  for (const n of ["07-301", "07-312"]) {
+    const label = scene.labels.find((p) => p[0] === n)!;
+    assert.deepEqual(floorColors(scene, [n, label[1], 1025, label[3]]), [
+      0xdc_eb_f2,
+    ]);
+  }
+});
+
+test("The Floor 3 cutaway has no walkable surface or duplicate theatre stop", () => {
+  const scene = floorDrawing("3");
+  const [note] = manifest.floors["3"].notes;
+  assert.equal(note.text, "Theatre below · Floor 2");
+  assert.ok(!scene.labels.some((l) => l[0] === "06-213"));
+  for (const height of [1705, 1725, 2300])
+    assert.deepEqual(
+      floorColors(scene, ["void", note.x, height, note.z], scene.solidEnd),
+      [],
+    );
+  assert.deepEqual(
+    floorColors(scene, ["below", note.x, -2975, note.z], scene.solidEnd),
+    [0xe7_da_c3],
+  );
+  assert.deepEqual(floorColors(scene, ["below", note.x, -2975, note.z]), [
+    0xe7_da_c3,
+  ]);
+  const floor2 = floorDrawing("2");
+  const theatre = floor2.labels.find((l) => l[0] === "06-213")!;
+  assert.deepEqual(floorColors(floor2, theatre), []);
+  assert.deepEqual(
+    floorColors(floor2, ["06-213", theatre[1], 25, theatre[3]]),
+    [0xff_ce_7c],
+  );
 });
 
 test("Theatre tread triangles stay optional, ordinary stairs stay in the shared mesh", () => {
@@ -545,4 +650,47 @@ test("The empty wings by 04-245 lose their walls while the skywalk retains its f
   assert.equal(wallCount(floor, -1, 18, -34, 8), 0);
   assert.equal(wallCount(floor, -23, -16, -79, -68), 0);
   assert.equal(wallCount(floorDrawing("3"), 2, 18, 170, 179), 100);
+});
+
+test("Reception neighbours get distinct atlas colours without new public stops", () => {
+  const scene = floorDrawing("3");
+  for (const [name, x, z, color] of [
+    ["06-356", -32_494, 134_278, 0xa1_d9_bf],
+    ["06-358", -34_840, 133_630, 0xc9_b9_ed],
+    ["06-362", -35_698, 129_001, 0xf1_f2_f4],
+  ] as const) {
+    assert.deepEqual(floorColors(scene, [name, x, 2300, z]), [color]);
+    assert.ok(!scene.labels.some((l) => l[0] === name));
+  }
+  const note = manifest.floors["3"].notes.find((n) => n.type === "suite")!;
+  assert.equal(note.text, "NUGSS");
+  assert.deepEqual(floorColors(scene, [note.text, note.x, note.y, note.z]), [
+    0xdc_d7_ed,
+  ]);
+  assert.ok(!scene.labels.some((l) => l[0] === note.text));
+});
+
+test("The atlas passage test requires the same floor, a reviewed owner and native support", () => {
+  const lookup = atlasRoomFaces(
+    readFileSync(new URL("../../app/campus-map/atlas.bin", import.meta.url)),
+    atlas.asset,
+    manifest.graph,
+    ([x, y]) => [x * 304.8, y * 304.8],
+  );
+  const hall = new Set(["rm-311-399064f64ec1"]);
+  const face = [[rectangle(-10 * 304.8, 317 * 304.8, -8 * 304.8, 319 * 304.8)]];
+  assert.equal(lookup.passage(311, face, hall), true);
+  assert.equal(lookup.passage(694, face, hall), false);
+  assert.equal(lookup.passage(311, face, new Set()), false);
+  assert.equal(
+    lookup.passage(
+      311,
+      [[rectangle(-25 * 304.8, 313 * 304.8, -15 * 304.8, 316 * 304.8)]],
+      hall,
+    ),
+    false,
+  );
+  const cafe = lookup.diningArea()!;
+  assert.equal(cafe.owners.length, 2);
+  assert.equal(cafe.rings.length, 8);
 });
