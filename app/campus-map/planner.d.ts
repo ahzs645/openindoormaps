@@ -7,12 +7,13 @@ export function createPlanner(data: CentralData): {
   journey(
     from: number,
     to: number,
-    options: { mode: CampusProfile; closed: string[] },
+    options: { mode: CampusProfile; closed: string[]; avoidSills?: boolean },
   ): {
     vs: number[];
     js: number[];
     m: number;
     flags: string[];
+    sills: [number, number][];
     doors: number[];
     local: boolean;
     access: string[];

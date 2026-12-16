@@ -51,6 +51,10 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
     (o.closed.includes(String(tag))||o.closed.includes(tag));
   function permitted(e,o){
     if(closedDoor(e.door,o)||closedDoor(e.gateEnd,o))return false;
+    // A single alternate entry serves the theatre support room. Opening
+    // both arms would falsely turn the rear platform into a through-route.
+    if(e.requiresClosed!=null&&!closedDoor(e.requiresClosed,o))return false;
+    if((o.avoidSills||o.mode==='strict')&&e.sillMm>0)return false;
     if(e.option!=null&&o.oneTrial!=null&&o.oneTrial!==''&&String(e.option)!==String(o.oneTrial))return false;
     if(e.entry){
       return !!permitEntry(o) && (e.office==null||!!o.office) &&
@@ -74,7 +78,7 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
   }
   const staff = S ? {v:S.coords.map(pt=>[...pt,S.level]),e:S.edges.map(([a,b,m,door,key])=>({a,b,m,k:door?'door':'walk',door,need:key==null?['Staff']:['Staff',P[key].n]}))}:null;
   function build(o){
-    let key=JSON.stringify([!!o.staff,!!o.permission,!!o.trial,String(o.oneTrial??''),o.mode||'walk',o.closed||[],!!o.office,!!o.skipUncertain,!!permitEntry(o),o.gate||0,o.within||null]);
+    let key=JSON.stringify([!!o.avoidSills,!!o.staff,!!o.permission,!!o.trial,String(o.oneTrial??''),o.mode||'walk',o.closed||[],!!o.office,!!o.skipUncertain,!!permitEntry(o),o.gate||0,o.within||null]);
     if(cache.has(key))return cache.get(key);
     let v=o.staff?staff.v:permitEntry(o)?extension.v:V,es=o.staff?staff.e:permitEntry(o)?extension.e:E;
     let adj=v.map(()=>[]);
@@ -185,11 +189,15 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
 
     const make=u=>({p:v[u][2],m:0,points:[v[u].slice(0,2)],start:u,end:u,need:[],flags:[],trials:[]});
     let leg=make(r.vs[0]);
-    let parts=[leg],tests=new Set(),flags=new Set(),need=new Set(),changes=[],doors=[];
+    let raised=new Map(),parts=[leg],tests=new Set(),flags=new Set(),need=new Set(),changes=[],doors=[];
     r.js.forEach((j,i)=>{
       const e=es[j],a=r.vs[i],b=r.vs[i+1],via=(e.via||[]).slice();
       if(e.a!==a)via.reverse();
       for(const k of e.need||[]){need.add(k);if(!leg.need.includes(k))leg.need.push(k);}
+      if(e.sillMm>0){
+        const door=e.door??e.gateEnd;
+        if(door!=null)raised.set(door,e.sillMm);
+      }
       for(const k of e.flags||[]){flags.add(k);if(!leg.flags.includes(k))leg.flags.push(k);}
       if(e.option!=null){tests.add(e.option);if(!leg.trials.includes(e.option))leg.trials.push(e.option);}
       // A threshold may be split at its centre. Keep one ordered reference
@@ -204,7 +212,7 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
         leg.m+=e.m;leg.end=b;leg.points.push(...via,v[b].slice(0,2));
       }
     });
-    return {...r,legs:parts,changes,options:[...tests],flags:[...flags],access:[...need],doors,
+    return {...r,legs:parts,changes,sills:[...raised],options:[...tests],flags:[...flags],access:[...need],doors,
       ...(r.js.some(j=>es[j].within)?{inside:o.within}:{}),staff:!!o.staff,local:o.staff||g.comp[r.vs[0]]!==g.root};
   }
   function journeyBase(i,k,o={}){

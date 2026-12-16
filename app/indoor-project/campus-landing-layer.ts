@@ -36,6 +36,7 @@ const captionObstacles = [
 type Pin = {
   button: HTMLButtonElement;
   text: HTMLSpanElement;
+  rise?: string;
   xy: number[];
   z: number;
   compact: string;
@@ -44,6 +45,29 @@ type Pin = {
   width: number;
   height: number;
 };
+
+/** Leave six screen pixels of a short rise visible where possible. Only
+ * pair the visible ends of the same saved flight. A tilted camera can
+ * foreshorten a flight even when the map is zoomed all the way in. */
+export function shortRiseIconLimits(
+  visible: readonly { pin: { rise?: string }; x: number; y: number }[],
+) {
+  const first = new Map<string, { x: number; y: number }>();
+  const limits = new Map<string, number>();
+  for (const { pin, x, y } of visible) {
+    if (!pin.rise) continue;
+    const from = first.get(pin.rise);
+    if (!from) {
+      first.set(pin.rise, { x, y });
+      continue;
+    }
+    const span = Math.hypot(x - from.x, y - from.y);
+    const diameter = Math.max(4, Math.floor(span - 6));
+    // 19 px is the largest icon (boarding on an active trip).
+    if (diameter < 19) limits.set(pin.rise, diameter);
+  }
+  return limits;
+}
 
 /** Prefer a clear position beside the landing. Never move its actual anchor. */
 function place(
@@ -243,6 +267,10 @@ export function campusLandingLayer(
         pins.push({
           button,
           text,
+          rise:
+            p.sameFloor && (p.kind === "local-steps" || p.kind === "ramp")
+              ? p.connectorId
+              : undefined,
           xy: f.geometry.coordinates,
           z,
           label: p.label,
@@ -352,6 +380,20 @@ export function campusLandingLayer(
         });
         return [{ pin, x, y }];
       });
+      const limits = shortRiseIconLimits(visible);
+      for (const { pin } of visible) {
+        if (!pin.rise) continue;
+        const limit = limits.get(pin.rise);
+        const value = limit === undefined ? "" : limit + "px";
+        const { button } = pin;
+        if (button.style.getPropertyValue("--rise-icon-limit") !== value) {
+          button.style.setProperty("--rise-icon-limit", value);
+          button.toggleAttribute(
+            "data-compact-rise",
+            limit !== undefined && limit < 14,
+          );
+        }
+      }
       // The clicked landing gets first choice, then steps and ramps before lifts.
       const priority = (p: Pin) =>
         p.button === active

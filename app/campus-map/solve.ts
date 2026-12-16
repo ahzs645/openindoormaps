@@ -14,6 +14,10 @@ type Place = {
   b: string;
   role: string;
   status: string;
+  volumeOnly?: boolean;
+  relatedKey?: string;
+  hallNotice?: string;
+  approachSills?: [number, number, number][];
 };
 type Transfer = {
   id: string;
@@ -34,6 +38,8 @@ type Segment = {
   k: IndoorEdge["kind"] | "sill";
   via?: [number, number][];
   door?: number;
+  gateEnd?: number;
+  sillMm?: number;
   change?: number;
   z?: number[];
   flags?: string[];
@@ -54,6 +60,7 @@ export type CentralRequest = {
   to: string;
   mode: CampusProfile;
   closed: string[];
+  avoidSills?: boolean;
 };
 export type CentralLeg = {
   name: string;
@@ -112,9 +119,15 @@ export function makeCentralSolver(db: CentralData) {
   // projection must never introduce a shortcut through a controlled section.
   if (
     db.e.some((e) =>
-      ["need", "option", "within", "entry", "staff", "permission"].some(
-        (k) => k in e,
-      ),
+      [
+        "need",
+        "option",
+        "within",
+        "entry",
+        "staff",
+        "permission",
+        "requiresClosed",
+      ].some((k) => k in e),
     )
   )
     throw new Error("The walking graph contains a review-only link.");
@@ -132,9 +145,11 @@ export function makeCentralSolver(db: CentralData) {
     to,
     mode,
     closed,
+    avoidSills = false,
   }: CentralRequest): CentralResponse {
     if (
       !["walk", "nosteps", "strict"].includes(mode) ||
+      typeof avoidSills !== "boolean" ||
       !Array.isArray(closed) ||
       !closed.every((c) => typeof c === "string")
     )
@@ -145,11 +160,28 @@ export function makeCentralSolver(db: CentralData) {
       return { error: "Select two places with mapped campus stops." };
     const p = db.places[a],
       q = db.places[b];
+    // References never inherit the nearby stop's eligibility. This check
+    // also covers an empty progressive shell requesting a key directly.
+    for (const endpoint of [p, q]) {
+      if (endpoint.volumeOnly)
+        return {
+          error:
+            "06-213 is above the seats here. Select the Floor 2 theatre entrance separately.",
+        };
+      if (
+        endpoint.key.startsWith("approach:") &&
+        (endpoint.status !== "Direct" || !endpoint.hallNotice)
+      )
+        return {
+          error:
+            "This hallway approach requires permission. No public arrival is available.",
+        };
+    }
     if ([p, q].some((p) => p.n === "04-445"))
       return { error: "This location is marked non-walkable." };
     if (p.d.length === 0 || q.d.length === 0)
       return { error: noPath(p.d.length === 0 ? p : q)! };
-    const trip = planner.journey(a, b, { mode, closed });
+    const trip = planner.journey(a, b, { mode, closed, avoidSills });
     if (!trip) {
       let reason = "No supported walking connection joins these stops.";
       if (closed.length > 0)
@@ -159,6 +191,13 @@ export function makeCentralSolver(db: CentralData) {
           "No route avoiding stairs and modeled step crossings is available.";
       if (mode === "strict")
         reason = "No connection passes the conservative model checks.";
+      if (
+        avoidSills &&
+        mode !== "strict" &&
+        planner.journey(a, b, { mode, closed })
+      )
+        reason =
+          "No route avoids every measured raised threshold for this trip.";
       return { error: noPath(p) ?? noPath(q) ?? reason };
     }
     if (
@@ -167,9 +206,66 @@ export function makeCentralSolver(db: CentralData) {
       trip.vs.length !== trip.js.length + 1
     )
       throw new Error("This route needs a separate access review.");
+    if ((avoidSills || mode === "strict") && trip.sills.length > 0)
+      throw new Error("The selected route crosses a measured threshold.");
     const ids = trip.vs.map((v) => "central:" + v);
     const changes: CentralLeg[] = [];
     const warnings = new Set<string>();
+    for (const endpoint of [p, q]) {
+      if (endpoint.hallNotice) warnings.add(endpoint.hallNotice);
+      if (endpoint.n === "10-1513")
+        warnings.add(
+          "10-1513 refers to the Floor 1 approach to 10-S103. Stop outside the stair door.",
+        );
+      if (endpoint.role === "Upper hall stop")
+        warnings.add(
+          "Stop in the upper hall. The slopes to 07-239 are steep and excluded.",
+        );
+      if (endpoint.role === "Shared area stop")
+        warnings.add(
+          endpoint.n +
+            " is a point in a shared area. No separate room door is required.",
+        );
+    }
+    for (const [endpoint, vertex] of [
+      [p, trip.vs[0]],
+      [q, trip.vs.at(-1)],
+    ] as const) {
+      for (const [u, id, mm] of endpoint.approachSills ?? []) {
+        if (
+          u === vertex &&
+          !closed.includes(String(id)) &&
+          !trip.doors.includes(id)
+        )
+          warnings.add(
+            endpoint.n +
+              " is on the approach side of door " +
+              id +
+              ". A " +
+              mm +
+              " mm sill lies beyond the stop.",
+          );
+      }
+    }
+    for (const [id, mm] of trip.sills) {
+      if (
+        [1_908_600, 1_951_047, 2_315_416].includes(id) &&
+        trip.flags.some(
+          (f) => f === String(id) || (f === "05-306" && id === 1_908_600),
+        )
+      )
+        continue;
+      const label = id === 2_463_762 ? " at 08-216" : "";
+      warnings.add(
+        "Cross a " +
+          mm +
+          " mm raised threshold" +
+          label +
+          " at door " +
+          id +
+          ".",
+      );
+    }
     if (trip.local)
       warnings.add("This trip stays in a disconnected section of the floor.");
     if (p.status === "Permission" || q.status === "Permission")
@@ -183,7 +279,8 @@ export function makeCentralSolver(db: CentralData) {
     for (const f of trip.flags) {
       if (
         f === "low" &&
-        trip.flags.some((t) => ["05-306", "1951047", "2315416"].includes(t))
+        (trip.sills.length > 0 ||
+          trip.flags.some((t) => ["05-306", "1951047", "2315416"].includes(t)))
       )
         continue;
       if (caution[f]) warnings.add(caution[f]);
@@ -256,7 +353,8 @@ export function makeCentralSolver(db: CentralData) {
             "Check the west steps and both landings in Building 09.",
           );
       }
-      const nativeId = h && /^\d+$/.test(h.id) ? Number(h.id) : e.door;
+      const nativeId =
+        h && /^\d+$/.test(h.id) ? Number(h.id) : (e.door ?? e.gateEnd);
       return {
         id: "central-edge:" + e.sourceIndex,
         kind: e.k === "sill" ? "door" : e.k,

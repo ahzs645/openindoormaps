@@ -105,6 +105,8 @@ test("stable keys disambiguate duplicate labels, ramp landings and partial journ
     left,
     right,
     "landing:ramp:1587605:lower",
+    "landing:07-239:2375155:upper",
+    "landing:07-239:2374473:upper",
     "landing:local:07:311:08:1487816:1620957:1",
   ])
     assert.equal(
@@ -117,6 +119,8 @@ test("invalid links cannot request trial, permission, staff or arbitrary state",
   assert.equal(campusViewerHash(""), "");
   for (const search of [
     "?from=04-126&profile=walk",
+    "?place=landing:07-239:2375155:lower&profile=walk",
+    "?place=landing:07-239:2374474:upper&profile=walk",
     "?to=" + to,
     "?from=" + from + "&to=" + to + "&profile=accessible",
     "?profile=walk&profile=strict",
@@ -141,6 +145,9 @@ test("invalid links cannot request trial, permission, staff or arbitrary state",
     "entry",
     "office",
     "closed",
+    "avoidSills",
+    "close1500",
+    "close1600",
     "roomTransit",
     "unknown",
     "constructor",
@@ -200,4 +207,84 @@ test("adjusted landings keep their campus-floor number and show the short rise",
     campusScopeDetail([311, 1_487_816, 1_450_417], "Floor 1"),
     "Floor 1 · occupied levels",
   );
+});
+
+test("the published four-floor menu opens occupied levels and preserves reference views", () => {
+  const basement = { id: "B", levelIds: [2_295_121] };
+  const main = { id: "F1", levelIds: [1_450_417, 311, 1_487_816] };
+  const withReference = {
+    id: "F1-all",
+    levelIds: [...main.levelIds, 1_425_915],
+  };
+  const reference = { id: "ref", levelIds: [1_425_915] };
+  const scopes = [
+    basement,
+    withReference,
+    main,
+    reference,
+    { id: "F2", levelIds: [694] },
+    { id: "F3", levelIds: [400_176, 1_487_353] },
+    { id: "F4", levelIds: [402_367] },
+  ];
+  for (const list of [scopes, scopes.slice().reverse()]) {
+    const choice = campusFloorChoices(list);
+    assert.deepEqual(
+      choice.main.map((s) => s.id),
+      ["F1", "F2", "F3", "F4"],
+    );
+    assert.deepEqual(
+      choice.other,
+      list.filter((s) => [basement, withReference, reference].includes(s)),
+    );
+    assert.equal(choice.preferred, main);
+    for (const level of main.levelIds)
+      assert.equal(campusFloorChoices(list, level).preferred, main);
+    assert.equal(campusFloorChoices(list, 1_425_915).preferred, reference);
+    assert.equal(campusFloorChoices(list, 2_295_121).preferred, basement);
+  }
+  assert.equal(
+    campusScopeDetail(withReference.levelIds, "Floor 1"),
+    "Floor 1 · occupied levels and reference",
+  );
+  assert.deepEqual(campusFloorChoices([reference]).main, []);
+  assert.equal(campusFloorChoices([reference]).preferred, reference);
+});
+
+test("only the two public approach keys can be visitor endpoints", () => {
+  for (const place of ["approach:04-127:hall", "approach:04-420:hall"]) {
+    assert.equal(
+      handoff({ place }),
+      "#handoff?place=" + encodeURIComponent(place) + "&profile=walk",
+    );
+    assert.equal(
+      handoff({ from: place, to }),
+      "#handoff?from=" +
+        encodeURIComponent(place) +
+        "&to=" +
+        to +
+        "&profile=walk",
+    );
+  }
+  for (const place of [
+    "approach:04-109:hall",
+    "approach:04-118:hall",
+    "approach:04-121:hall",
+  ]) {
+    assert.equal(
+      handoff({ place }),
+      "#handoff?place=" + encodeURIComponent(place) + "&profile=walk",
+    );
+    assert.equal(campusProjectLink(source, { from: place, to }), null);
+    assert.equal(
+      campusViewerHash("?to=" + encodeURIComponent(place) + "&profile=walk"),
+      null,
+    );
+  }
+  for (const key of [
+    "approach:04-127:room",
+    "approach:04-128:hall",
+    "approach:04-420:hall:staff",
+    "approach:04-121:hall?permission=1",
+  ])
+    assert.equal(campusProjectLink(source, { place: key }), null);
 });

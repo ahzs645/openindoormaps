@@ -7,6 +7,11 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import {
+  loadCampusFilters,
+  saveCampusFilters,
+  type CampusFilters,
+} from "./campus-filters";
 import { Map } from "lucide-react";
 import {
   type CampusSelection,
@@ -73,6 +78,9 @@ export function useCampusOptions(
   const [state, store] = useState<{ search: string; source: unknown } | null>(
     null,
   );
+  const [filters, storeFilters] = useState(loadCampusFilters);
+  const changeFilters = (next: CampusFilters) =>
+    storeFilters(saveCampusFilters(next));
   const close = useCallback(() => store(null), []);
   const open = (selection: CampusSelection = {}) => {
     if (!matchesCampusSource(source)) return;
@@ -86,7 +94,7 @@ export function useCampusOptions(
     state && state.source === source ? (
       <MapDialog onBack={close} search={state.search} excluded={excluded} />
     ) : null;
-  return { open, dialog, shown: !!dialog };
+  return { open, dialog, shown: !!dialog, filters, changeFilters };
 }
 
 export function CampusNetworkPicker({
@@ -94,12 +102,21 @@ export function CampusNetworkPicker({
   onChange,
   onOpen,
   fallbackMode,
+  filters,
+  onFilters,
 }: {
   profile: CampusProfile | null;
   onChange: (value: CampusProfile | null) => void;
   onOpen: () => void;
   fallbackMode: "accessible" | "public";
+  filters: CampusFilters;
+  onFilters: (next: CampusFilters) => void;
 }) {
+  const closed = [
+    ...(filters.close1500 ? ["10-1500"] : []),
+    ...(filters.close1600 ? ["10-1600"] : []),
+  ];
+  const avoidSills = profile === "strict" || filters.avoidSills;
   return (
     <div className="campus-picker" data-testid="campus-options">
       <label>
@@ -135,6 +152,48 @@ export function CampusNetworkPicker({
               <option value="strict">Conservative check</option>
             </select>
           </label>
+          <label className="campus-filter">
+            <input
+              type="checkbox"
+              checked={avoidSills}
+              disabled={profile === "strict"}
+              onChange={(event) =>
+                onFilters({ ...filters, avoidSills: event.target.checked })
+              }
+            />
+            Avoid raised door sills
+          </label>
+          <details className="campus-profile-guide campus-closures">
+            <summary>
+              {closed.length > 0
+                ? "Testing closure of " + closed.join(" and ")
+                : "Test Building 10 closures"}
+            </summary>
+            <p>
+              Each test closes both vestibule doors for directions in this tab.
+              These are simulated closures.
+            </p>
+            <label className="campus-filter">
+              <input
+                type="checkbox"
+                checked={filters.close1500}
+                onChange={(event) =>
+                  onFilters({ ...filters, close1500: event.target.checked })
+                }
+              />
+              Close 10-1500 · north vestibule
+            </label>
+            <label className="campus-filter">
+              <input
+                type="checkbox"
+                checked={filters.close1600}
+                onChange={(event) =>
+                  onFilters({ ...filters, close1600: event.target.checked })
+                }
+              />
+              Close 10-1600 · south vestibule
+            </label>
+          </details>
           <details className="campus-profile-guide">
             <summary>How landings and stops work</summary>
             <p>
@@ -146,7 +205,7 @@ export function CampusNetworkPicker({
               same floor. “Up to Floor 2” changes floors.
             </p>
           </details>
-          {profile === "nosteps" && (
+          {profile === "nosteps" && !avoidSills && (
             <p>
               Raised thresholds can remain, including 50 mm sills in Buildings
               05 and 09.
@@ -154,8 +213,9 @@ export function CampusNetworkPicker({
           )}
           {profile === "strict" && (
             <p>
-              This model check also excludes uncertain lift stops, low contacts
-              and ramps outside the screening limits.
+              The conservative check always avoids mapped raised sills. It also
+              excludes uncertain lift stops, low contacts and ramps outside the
+              screening limits.
             </p>
           )}
           <p>

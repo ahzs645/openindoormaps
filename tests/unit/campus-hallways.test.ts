@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   campusHallways,
   campusStopPoint,
   campusArrivalChoices,
+  campusFocusTargets,
   supportsCampusHallways,
 } from "../../app/indoor-project/campus-hallways";
 import { CAMPUS_SOURCE } from "../../app/indoor-project/campus-link";
@@ -356,14 +358,19 @@ test("a camera fallback uses only a unique Direct arrival on the original native
     levelId: 1_487_816,
   };
   const upper = campusStopPoint(data, landing);
-  assert.deepEqual(upper, geographicPoint(data, [61.959_331_4, 462.503_179_6]));
+  const graph = readCentralGraph();
+  const saved = graph.places.find((p) => p.key === landing.key);
+  assert.equal(saved?.d.length, 1);
+  const [x, y, plane] = graph.v[saved!.d[0]];
+  assert.equal(graph.levels[plane][0], landing.levelId);
+  assert.deepEqual(upper, geographicPoint(data, [x, -y]));
   const step = view(one, "08").pins.find(
     (f) => f.properties?.connectorId === "1620957",
   );
   assert.notDeepEqual(upper, step?.geometry.coordinates);
   assert.deepEqual(
     campusStopPoint(data, { key: "rm-694-06d9c5812b9c", levelId: 694 }),
-    geographicPoint(data, [246.953_320_927_093_36, 195.117_302_050_964_16]),
+    undefined, // 05-235 now has two independent native doors.
   );
   for (const [key, levelId] of [
     [landing.key, 311], // Other landing of the same flight.
@@ -439,3 +446,101 @@ test("upper theatre door choices keep actual door identities, orientation and na
   ] as const)
     assert.deepEqual(campusArrivalChoices(data, { key, levelId }), []);
 });
+
+test("central search locates the saved arrival before a room label and keeps native browsing unchanged", () => {
+  const geographic: [number, number] = [-122.81, 53.89];
+  const record = {
+    key: "rm-1487816-93055f5b540e",
+    levelId: 1_487_816,
+    geographic,
+  }; // 10-1084
+  const anchor = campusStopPoint(data, record);
+  assert.ok(anchor);
+  assert.notDeepEqual(anchor, geographic);
+  assert.deepEqual(campusFocusTargets(record, data), [
+    { levelId: record.levelId, position: anchor, door: null, label: "" },
+  ]);
+  assert.deepEqual(campusFocusTargets(record)[0].position, geographic);
+  assert.deepEqual(
+    campusFocusTargets({ ...record, key: "unknown" }, data)[0].position,
+    geographic,
+  );
+  assert.deepEqual(
+    campusFocusTargets({ key: "unknown", levelId: 311 }, data),
+    [],
+  );
+  for (const approach of [
+    { key: "rm-311-1fae70ddb7c5", levelId: 311, geographic },
+    { key: "rm-1487816-45319af4157d", levelId: 1_487_816, geographic },
+  ]) {
+    const options = campusFocusTargets(approach, data);
+    assert.deepEqual(options, campusArrivalChoices(data, approach));
+    assert.ok(
+      options.length > 0 && options.every((o) => o.levelId === 1_487_816),
+    );
+    assert.deepEqual(campusFocusTargets(approach)[0].position, geographic);
+  }
+});
+
+test("the occupied Floor 1 scope keeps every connector, path and approach", () => {
+  assert.deepEqual(view([1_450_417, 311, 1_487_816]), view(one));
+});
+
+test("every Direct visitor stop locates every saved public arrival on its actual plane", () => {
+  const graph = readCentralGraph();
+  for (const place of graph.places) {
+    if (place.status !== "Direct" || place.n === "04-445") continue;
+    const { key } = place;
+    const levelId = key.startsWith("rm-")
+      ? Number(key.split("-")[1])
+      : graph.levels[graph.v[place.d[0]][2]][0];
+    const targets = campusFocusTargets({ key, levelId }, data);
+    assert.equal(targets.length, place.d.length, place.n);
+    for (const v of place.d) {
+      const [x, y, plane] = graph.v[v];
+      const door = place.doors?.find(([node]) => node === v)?.[1] ?? null;
+      const match =
+        place.d.length === 1
+          ? targets[0]
+          : targets.find((target) => target.door === door);
+      assert.ok(match, place.n);
+      assert.equal(match.levelId, graph.levels[plane][0], place.n);
+      assert.deepEqual(match.position, geographicPoint(data, [x, -y]), place.n);
+      if (place.n === "04-124") assert.equal(match.label, "Rotunda");
+    }
+  }
+});
+
+test("both Building 05 pairs and the east-west Building 10 pair remain individually selectable", () => {
+  for (const [key, levelId, doors] of [
+    ["rm-694-06d9c5812b9c", 694, [1_895_483, 1_895_901]],
+    ["rm-400176-1000eb8130ee", 400_176, [514_510, 1_925_050]],
+    ["rm-402367-ad63b2d433c2", 402_367, [2_291_156, 2_292_797]],
+  ] as const) {
+    const options = campusArrivalChoices(data, { key, levelId });
+    assert.deepEqual(options.map((o) => o.door).sort(), [...doors].sort());
+    if (levelId === 402_367) {
+      assert.equal(options[0].label, "East door · 2292797");
+      assert.equal(options[1].label, "West door · 2291156");
+    }
+  }
+});
+
+function readCentralGraph() {
+  return JSON.parse(
+    readFileSync(
+      new URL("../../app/campus-map/network.json", import.meta.url),
+      "utf8",
+    ),
+  ) as {
+    places: {
+      n: string;
+      status: string;
+      key: string;
+      d: number[];
+      doors?: [number, number][];
+    }[];
+    v: [number, number, string][];
+    levels: Record<string, [number, number]>;
+  };
+}

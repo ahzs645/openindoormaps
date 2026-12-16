@@ -1,5 +1,7 @@
 import type { FeatureCollection, LineString, Point } from "geojson";
 import { campusFloorForLevels, matchesCampusSource } from "./campus-link";
+import type { ProgressiveShell } from "./progressive-delivery";
+import stopKeys from "../campus-map/stops.json";
 import preview from "./campus-hallways.json";
 import manifest from "../campus-map/manifest.json";
 import adjustedLevels from "../campus-map/arrival-planes.json";
@@ -7,7 +9,12 @@ import type { IndoorDataset, IndoorRecord } from "./contract";
 import { geographicPoint } from "./routing";
 
 /** Display only. No native room, guide, edge, access or route is changed. */
-export function supportsCampusHallways(data: IndoorDataset): boolean {
+export function supportsCampusHallways(
+  data: Pick<
+    IndoorDataset,
+    "source" | "boundaryPatchState" | "doorAperturePatchState"
+  >,
+): boolean {
   return (
     preview.graphSha256 === manifest.graph &&
     matchesCampusSource(preview.source) &&
@@ -19,7 +26,93 @@ export function supportsCampusHallways(data: IndoorDataset): boolean {
 
 const anchors = new Map(preview.anchors.map((stop) => [stop.key, stop]));
 
-/** Camera target for a central stop without a native map position.
+type StopSource = Pick<
+  IndoorDataset,
+  "source" | "nativeLevels" | "boundaryPatchState" | "doorAperturePatchState"
+> & { records: readonly { key: string }[] };
+
+const hallStops = new Map(preview.hallStops.map((s) => [s.key, s]));
+export const upperHallStops = new Map(
+  preview.hallStops.filter((s) => s.upper).map((s) => [s.key, s.number]),
+);
+const references = new Map(preview.references.map((r) => [r.key, r]));
+
+/** Hints never become routing aliases. Keep the exact source identity even
+ * when two labels carry the same printed number on different floors. */
+export function campusReference(key: string) {
+  return preview.graphSha256 === manifest.graph
+    ? references.get(key)
+    : undefined;
+}
+export function campusHallStop(
+  key: string,
+  data: Pick<StopSource, "nativeLevels">,
+) {
+  const stop = hallStops.get(key);
+  if (!stop || !stopKeys.includes(key)) return;
+  const level = data.nativeLevels.find((l) => l.id === stop.levelId);
+  if (
+    !level ||
+    !Number.isFinite(level.elevationFeet) ||
+    Math.abs(level.elevationFeet - stop.elevationFeet) > 0.001
+  )
+    return;
+  const anchor = anchors.get(key);
+  if (
+    anchor?.levelId !== level.id ||
+    anchor.point.length !== 2 ||
+    !anchor.point.every(Number.isFinite)
+  )
+    return;
+  return stop;
+}
+
+// Only add reviewed public hall stops. Endpoints in a controlled corridor
+// remain in the separate access review and never enter this host's records.
+function hallRecords(data: StopSource): IndoorRecord[] {
+  if (!supportsCampusHallways(data)) return [];
+  const records: IndoorRecord[] = [];
+  for (const key of hallStops.keys()) {
+    const stop = campusHallStop(key, data);
+    if (!stop || data.records.some((r) => r.key === key)) continue;
+    records.push({
+      key,
+      number: stop.number,
+      name: stop.name,
+      building: stop.building,
+      levelId: stop.levelId,
+      elevationFeet: stop.elevationFeet,
+      elevationEvidence: stop.upper
+        ? "Level hall above 07-239"
+        : "Hallway approach only",
+      surfaceId: "campus-plane:" + stop.plane,
+      circulation: true,
+      stair: false,
+      access: "unknown",
+      walkable: true,
+      confidence: 0,
+      ringsFeet: [],
+      properties: { centralHallStop: true, upperHallStop: stop.upper },
+    });
+  }
+  return records;
+}
+
+export function campusNavigationData(data: IndoorDataset): IndoorDataset {
+  const added = hallRecords(data);
+  return added.length > 0
+    ? { ...data, records: [...data.records, ...added] }
+    : data;
+}
+
+export function campusVisitorRecords(
+  shell: Pick<ProgressiveShell, "source" | "nativeLevels" | "records">,
+): ProgressiveShell["records"] {
+  const added = hallRecords(shell);
+  return added.length > 0 ? [...shell.records, ...added] : shell.records;
+}
+
+/** Camera target for a central stop with one matching arrival.
  * A landing has its own arrival, distinct from the end of the stair flight.
  * Never substitute an adjacent door, another plane, or the nearest marker. */
 export function campusStopPoint(
@@ -56,19 +149,47 @@ export function campusArrivalChoices(
     row.levelId !== (arrivalLevels.get(record.key) ?? record.levelId)
   )
     return [];
+  const label =
+    "area" in row && typeof row.area === "string" ? row.area : "Stair approach";
   const choices = row.points.map(({ door, point }) => ({
     levelId: row.levelId,
     position: geographicPoint(data, point),
     door,
-    label: door === null ? "Stair approach" : "Door " + door,
+    label: door === null ? label : "Door " + door,
   }));
-  // Use geographic north, regardless of how the user rotates the plan.
+  // Name the pair along its strongest geographic axis. Longitude is
+  // narrower than latitude here, and the map can be rotated independently.
   if (choices.length === 2) {
-    choices.sort((a, b) => b.position[1] - a.position[1]);
+    const [a, b] = choices.map((item) => item.position);
+    const east = (b[0] - a[0]) * Math.cos(((a[1] + b[1]) * Math.PI) / 360);
+    const horizontal = Math.abs(east) > Math.abs(b[1] - a[1]);
+    const axis = horizontal ? 0 : 1;
+    const names = horizontal ? ["East", "West"] : ["North", "South"];
+    choices.sort((u, v) => v.position[axis] - u.position[axis]);
     for (const [i, item] of choices.entries())
-      item.label = (i === 0 ? "North" : "South") + " door · " + item.door;
+      item.label = names[i] + " door · " + item.door;
   }
   return choices;
+}
+
+/** When browsing central hallways, locate the actual arrival before the
+ * source label. Only pass a dataset for an eligible central endpoint.
+ * Standard browsing and places without a matching arrival keep their label. */
+export function campusFocusTargets(
+  record: Pick<IndoorRecord, "key" | "levelId"> & {
+    geographic?: [number, number];
+  },
+  central?: IndoorDataset,
+): CampusArrival[] {
+  if (central) {
+    const choices = campusArrivalChoices(central, record);
+    if (choices.length > 0) return choices;
+  }
+  const position =
+    (central && campusStopPoint(central, record)) ?? record.geographic;
+  return position
+    ? [{ levelId: record.levelId, position, door: null, label: "" }]
+    : [];
 }
 
 export type CampusOverlay = {

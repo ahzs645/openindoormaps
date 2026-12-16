@@ -57,7 +57,15 @@ export type CampusSelection = {
 };
 
 const keyPattern =
-  /^(?:rm-\d{3,7}-[0-9a-f]{12}|landing:ramp:\d{7}:(?:lower|upper)|landing:local:\d{2}:\d{3,7}:\d{2}:\d{3,7}:\d{7}:\d+)$/;
+  /^(?:rm-\d{3,7}-[0-9a-f]{12}|approach:04-(?:127|420):hall|landing:07-239:(?:2375155|2374473):upper|landing:ramp:\d{7}:(?:lower|upper)|landing:local:\d{2}:\d{3,7}:\d{2}:\d{3,7}:\d{7}:\d+)$/;
+// An access-review point can be inspected in the atlas, never submitted
+// as a visitor start or destination.
+function validPlaceKey(field: string, value: string) {
+  return (
+    keyPattern.test(value) ||
+    (field === "place" && /^approach:04-(?:109|118|121):hall$/.test(value))
+  );
+}
 const allowed = new Set(["from", "to", "place", "floor", "profile"]);
 const inputs = new Set(["from", "to", "place", "mode", "levelIds"]);
 
@@ -76,7 +84,7 @@ export function campusViewerHash(search: string): string | null {
       if (!["walk", "nosteps", "strict"].includes(value)) return null;
     } else if (field === "floor") {
       if (!["1", "2", "3", "4", "B"].includes(value)) return null;
-    } else if (!keyPattern.test(value)) return null;
+    } else if (!validPlaceKey(field, value)) return null;
   }
   const endpoints = params.has("from") || params.has("to");
   if (
@@ -110,7 +118,7 @@ export function campusProjectLink(
     if (
       typeof value !== "string" ||
       value.length > 96 ||
-      !keyPattern.test(value)
+      !validPlaceKey(key, value)
     )
       return null;
     params.set(key, value);
@@ -136,11 +144,19 @@ export function campusFloorChoices<
   T extends { id: string; levelIds: readonly number[] },
 >(scopes: readonly T[], sourceLevel?: number) {
   const main: T[] = [];
+  const reference = 1_425_915;
+  const occupied = (scope: T) =>
+    scope.levelIds.filter((level) => level !== reference).length;
   for (const floor of ["1", "2", "3", "4"] as const) {
     const candidates = scopes.filter(
-      (s) => campusFloorForLevels(s.levelIds) === floor,
+      (s) => campusFloorForLevels(s.levelIds) === floor && occupied(s) > 0,
     );
-    candidates.sort((a, b) => b.levelIds.length - a.levelIds.length);
+    // Prefer all occupied planes, including both ends of the short rises.
+    // The +3 m reference adds no central stops and has its own detail view.
+    candidates.sort(
+      (a, b) =>
+        occupied(b) - occupied(a) || a.levelIds.length - b.levelIds.length,
+    );
     const first = candidates[0];
     if (first) main.push(first);
   }
@@ -148,7 +164,12 @@ export function campusFloorChoices<
   const selected =
     sourceLevel === undefined
       ? undefined
-      : [...main, ...other].find((s) => s.levelIds.includes(sourceLevel));
+      : ((sourceLevel === reference
+          ? scopes.find(
+              (s) => s.levelIds.length === 1 && s.levelIds[0] === reference,
+            )
+          : undefined) ??
+        [...main, ...other].find((s) => s.levelIds.includes(sourceLevel)));
   return { main, other, preferred: selected ?? main[0] ?? other[0] };
 }
 
@@ -188,6 +209,8 @@ export function campusScopeDetail(levelIds: readonly number[], label: string) {
   if (campusFloorForLevels(levelIds) !== "1") return label;
   if (levelIds.length === 1 && levelIds[0] === 1_425_915)
     return "Floor 1 · reference level";
+  if (levelIds.length === 4 && levelIds.includes(1_425_915))
+    return "Floor 1 · occupied levels and reference";
   if (levelIds.length === 3 && !levelIds.includes(1_425_915))
     return "Floor 1 · occupied levels";
   return label;

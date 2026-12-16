@@ -2,6 +2,11 @@ import {
   journeyLabel,
   asItinerary,
 } from "../../app/indoor-project/campus-itinerary";
+import {
+  closedVestibuleDoors,
+  defaultCampusFilters,
+  type CampusFilters,
+} from "../../app/indoor-project/campus-filters";
 import { selectTrip } from "../../app/indoor-project/campus-selection";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -14,7 +19,15 @@ import {
   type CentralRequest,
   type CentralResponse,
 } from "../../app/campus-map/solve";
-import { campusHallways } from "../../app/indoor-project/campus-hallways";
+import { relatedStop } from "../../app/indoor-project/campus-reference";
+import { readProjectRouteLink } from "../../app/indoor-project/route-link";
+import { progressivePlaceSearchMatches } from "../../app/pages/progressive-instruction-preview";
+import {
+  campusHallways,
+  campusNavigationData,
+  campusVisitorRecords,
+  campusFocusTargets,
+} from "../../app/indoor-project/campus-hallways";
 import {
   CAMPUS_SOURCE,
   type CampusProfile,
@@ -60,6 +73,7 @@ const request = (
   to: key(b),
   mode,
   closed,
+  avoidSills: false,
 });
 function trip(...args: Parameters<typeof request>) {
   const result = solve(request(...args));
@@ -307,7 +321,7 @@ test("the central origin reaches every eligible direct stop and no controlled or
 
 test("the five rotunda steps reach the upper landing before 04-S103 climbs to Floor 2", () => {
   const path = trip("04-126", "04-258");
-  close(path.metres, 39.65, 0.01);
+  close(path.metres, 39.884, 0.01);
   assert.deepEqual(
     path.changes.map((c) => [c.id, c.kind, c.steps, c.from, c.to, c.rise]),
     [
@@ -433,7 +447,7 @@ test("rotunda instructions open at the departure landing and advance to the arri
 
 test("avoid stairs uses the curved ramp and lift, while strict refuses the lower approach", () => {
   const alternative = trip("04-126", "04-258", "nosteps");
-  close(alternative.metres, 42.33, 0.01);
+  close(alternative.metres, 42.815, 0.01);
   assert.deepEqual(
     alternative.changes.map((c) => [c.id, c.from, c.to]),
     [
@@ -521,8 +535,8 @@ test("Building 08 west stair stays on Floor 1 and the ramp is a separate alterna
     const w = trip(a, b),
       alt = trip(a, b, "nosteps"),
       off = trip(a, b, "walk", ["1620957"]);
-    close(w.metres, 33.336, 0.001);
-    close(alt.metres, 45.919, 0.001);
+    close(w.metres, 33.319, 0.001);
+    close(alt.metres, 45.95, 0.001);
     close(off.metres, alt.metres, 0.0001);
     assert.deepEqual(
       w.changes.map((c) => c.id),
@@ -966,4 +980,404 @@ test("central guides and the chosen trip change height only with the detailed fl
       assert.deepEqual(sequence, [false, raised, false]);
     }
   }
+});
+
+test("a raised sill can block either west approach to 09 without relaxing the profile", async (t) => {
+  const calls = workerTransport(t);
+  for (const mode of ["walk", "nosteps"] as const) {
+    for (const [a, b] of [
+      ["07-179", "09-201"],
+      ["09-201", "07-179"],
+    ]) {
+      const from = key(a),
+        to = key(b);
+      for (const avoidSills of [false, true, false]) {
+        const result = await routeCentral(
+          data,
+          from,
+          to,
+          mode,
+          [],
+          new AbortController().signal,
+          { ...defaultCampusFilters, avoidSills },
+        );
+        assert.deepEqual(calls.at(-1), {
+          from,
+          to,
+          mode,
+          closed: [],
+          avoidSills,
+        });
+        if (avoidSills) {
+          assert.equal(result.route, null);
+          assert.match(result.error!, /sill/i);
+        } else {
+          assert.ok(
+            result.route?.edges.some((e) => e.nativeElementId === 1_951_047),
+          );
+          assert.equal(
+            result.route?.campusChanges[0].kind,
+            mode === "walk" ? "local-steps" : "ramp",
+          );
+        }
+      }
+    }
+  }
+});
+
+test("the nearest open Building 10 vestibule works in both directions in every profile", async (t) => {
+  const calls = workerTransport(t);
+  const north = [2_293_604, 2_293_631],
+    south = [1_501_543, 1_501_544];
+  for (const mode of ["walk", "nosteps", "strict"] as const) {
+    for (const close1500 of [false, true])
+      for (const close1600 of [false, true]) {
+        const filters: CampusFilters = {
+          close1500,
+          close1600,
+          avoidSills: false,
+        };
+        for (const a of ["10-1312", "10-1302"])
+          for (const reverse of [false, true]) {
+            const b = "10-1502";
+            const from = key(reverse ? b : a),
+              to = key(reverse ? a : b);
+            // Exercise both the compact shell and the project with a stair exclusion.
+            const result = await routeCentral(
+              reverse ? host(a, b) : data,
+              from,
+              to,
+              mode,
+              [1_588_220],
+              new AbortController().signal,
+              filters,
+            );
+            const closed = ["1588220", ...closedVestibuleDoors(filters)];
+            assert.deepEqual(calls.at(-1), {
+              from,
+              to,
+              mode,
+              closed,
+              avoidSills: false,
+            });
+            if (close1500 && close1600) {
+              assert.equal(result.route, null);
+              assert.match(result.error!, /10-1500 and 10-1600/);
+              continue;
+            }
+            const expected =
+              close1500 || (!close1600 && a === "10-1302") ? south : north;
+            const doors = result.route?.edges
+              .filter((e) => e.kind === "door")
+              .map((e) => e.nativeElementId);
+            assert.deepEqual(doors, reverse ? expected.toReversed() : expected);
+            if (close1500 || close1600)
+              assert.match(
+                result.warnings.join(" "),
+                close1500 ? /10-1500/ : /10-1600/,
+              );
+          }
+      }
+  }
+  assert.equal(calls.length, 48);
+});
+
+test("a simulated vestibule closure never reopens the project's disabled door", async (t) => {
+  const calls = workerTransport(t);
+  const a = "10-1312",
+    b = "10-1502",
+    project = host(a, b);
+  const door = trip(a, b).edges.find((e) => e.nativeElementId === 2_293_604);
+  assert.ok(door);
+  project.edges = [{ ...door, enabled: false }];
+  const result = await routeCentral(
+    project,
+    key(a),
+    key(b),
+    "walk",
+    [],
+    new AbortController().signal,
+    { ...defaultCampusFilters, close1600: true },
+  );
+  assert.equal(result.route, null);
+  assert.deepEqual(calls[0].closed, ["1501543", "1501544", "2293604"]);
+});
+
+test("07-239 hall stops are central choices only, separate from the lounge and before either slope", async (t) => {
+  const calls = workerTransport(t);
+  const a = "07-239 East landing",
+    b = "07-239 West landing";
+  const native = host("07-179");
+  Object.assign(native.records[0], {
+    name: "Hall",
+    building: "07",
+    levelId: 311,
+  });
+  const before = JSON.stringify(native.records);
+  const project = campusNavigationData(native);
+  const visitor = campusVisitorRecords(native);
+  assert.equal(JSON.stringify(native.records), before);
+  assert.equal(project.edges, native.edges);
+  assert.equal(project.nodes, native.nodes);
+  assert.equal(project.walls, native.walls);
+  assert.deepEqual(visitor, project.records);
+  assert.deepEqual(
+    progressivePlaceSearchMatches(visitor, native, "07-239", true).map(
+      (r) => r.number,
+    ),
+    [a, b],
+  );
+  const search =
+    "?from=" + encodeURIComponent(key(a)) + "&to=" + encodeURIComponent(key(b));
+  assert.equal(readProjectRouteLink(search, native).start, "");
+  const linked = readProjectRouteLink(search, project, centralEndpoint);
+  assert.equal(linked.start, key(a));
+  assert.equal(linked.end, key(b));
+  assert.equal(campusNavigationData(project), project);
+  for (const number of [a, b]) {
+    const record = project.records.find((r) => r.key === key(number));
+    assert.ok(record && centralEndpoint(record));
+    assert.equal(record.levelId, 311);
+    assert.equal(record.access, "unknown");
+    assert.equal(record.arrivalNodeId, undefined);
+    assert.deepEqual(record.ringsFeet, []);
+    assert.match(record.name, /upper hall.*stop before the slope/i);
+    const [target] = campusFocusTargets(record, project);
+    const [u] = place(number).d;
+    const [x, y] = db.v[u];
+    assert.equal(target.levelId, 311);
+    assert.deepEqual(target.position, geographicPoint(native, [x, -y]));
+  }
+  for (const current of [project, data])
+    for (const [from, to] of [
+      [a, b],
+      [b, a],
+    ]) {
+      const result = await directions(current, from, to);
+      assert.ok(result.route);
+      assert.equal(result.route.campusChanges.length, 0);
+      assert.ok(result.route.edges.every((e) => e.kind === "walk"));
+      assert.ok(
+        result.route.reviewedPortalNodes?.every((n) => n.levelId === 311),
+      );
+      assert.match(result.warnings.join(" "), /upper hall.*07-239.*excluded/i);
+    }
+  assert.equal(calls.length, 4);
+});
+
+test("the hall stop supplement never replaces a source record or crosses into another project", () => {
+  for (const input of [
+    { ...data, source: { ...data.source, roomsSha256: "0".repeat(64) } },
+    {
+      ...data,
+      nativeLevels: data.nativeLevels.filter(
+        (x) => x.id !== 311 && x.id !== 402_367,
+      ),
+    },
+    {
+      ...data,
+      nativeLevels: data.nativeLevels.map((x) => ({
+        ...x,
+        elevationFeet: x.elevationFeet + 3,
+      })),
+    },
+    {
+      ...data,
+      boundaryPatchState: { regenerated: false, patchIds: ["stale"] },
+    },
+  ])
+    assert.equal(campusNavigationData(input), input);
+  const original = host("07-239 East landing");
+  original.records[0].access = "staff";
+  const projected = campusVisitorRecords(original);
+  assert.equal(projected.length, 4);
+  assert.equal(projected[0], original.records[0]);
+  assert.equal(centralEndpoint(projected[0]), false);
+});
+
+test("two public hall approaches are distinct from the held rooms on Floors 1 and 4", async (t) => {
+  const calls = workerTransport(t);
+  const native = host("04-258", "04-127", "04-420");
+  const full = campusNavigationData(native);
+  assert.deepEqual(full.records, campusVisitorRecords(native));
+  assert.equal(native.records.length, 3);
+  for (const [number, levelId, hall] of [
+    ["04-127", 311, "04-126"],
+    ["04-420", 402_367, "04-402"],
+  ] as const) {
+    const name = number + " hall approach",
+      k = key(name);
+    const held = place(number),
+      real = place(name);
+    assert.equal(held.relatedKey, k);
+    assert.equal(held.status, "Hold");
+    assert.deepEqual(held.d, []);
+    assert.equal(real.status, "Direct");
+    assert.equal(real.d.length, 1);
+    const target = full.records.find((x) => x.key === k);
+    assert.ok(target && centralEndpoint(target));
+    assert.equal(target.levelId, levelId);
+    assert.equal(target.access, "unknown");
+    assert.equal(target.arrivalNodeId, undefined);
+    assert.equal(target.stair, false);
+    assert.deepEqual(target.ringsFeet, []);
+    assert.match(target.name, /no room entry/i);
+    const [x, y] = db.v[real.d[0]];
+    assert.deepEqual(
+      campusFocusTargets(target, full)[0].position,
+      geographicPoint(data, [x, -y]),
+    );
+    const original = native.records.find((r) => r.key === held.key)!;
+    assert.ok(!centralEndpoint(original));
+    const hint = relatedStop(original, full.records);
+    assert.equal(hint?.target, target);
+    assert.match(hint!.text, /no entry/i);
+    assert.equal(
+      relatedStop(original, [{ ...target, access: "staff" }])?.target,
+      undefined,
+    );
+    assert.equal(
+      relatedStop({ ...original, access: "staff" }, full.records),
+      undefined,
+    );
+    assert.equal(
+      relatedStop(original, [{ ...target, levelId: 694 }])?.target,
+      undefined,
+    );
+    const link = "?to=" + encodeURIComponent(k);
+    assert.equal(readProjectRouteLink(link, native).end, "");
+    assert.equal(readProjectRouteLink(link, full, centralEndpoint).end, k);
+    for (const [a, b] of [
+      ["04-258", name],
+      [name, "04-258"],
+    ]) {
+      const result = await directions(full, a, b);
+      assert.ok(result.route);
+      assert.match(
+        result.warnings.join(" "),
+        new RegExp(hall + ".*No room entry", "i"),
+      );
+      const tip = result.route.reviewedPortalNodes?.at(a === name ? 0 : -1);
+      assert.equal(tip?.id, "central:" + real.d[0]);
+      assert.equal(tip?.levelId, levelId);
+      assert.equal(tip?.roomKey, k);
+    }
+    assert.equal((await directions(full, "04-258", number)).route, null);
+    assert.match(refusal("04-258", number), /no supported hallway stop/i);
+    const absent = campusNavigationData({
+      ...native,
+      nativeLevels: native.nativeLevels.filter((l) => l.id !== levelId),
+    });
+    assert.ok(!absent.records.some((r) => r.key === k));
+    assert.ok(absent.records.some((r) => r.key.startsWith("approach:04-")));
+  }
+  assert.equal(calls.length, 4);
+});
+
+test("controlled and staff references do not introduce visitor endpoints or imply entry", async (t) => {
+  const calls = workerTransport(t);
+  const hostData = campusNavigationData(
+    host(
+      "04-258",
+      "04-106",
+      "04-107",
+      "04-109",
+      "04-118",
+      "04-121",
+      "05-103",
+      "05-117",
+    ),
+  );
+  for (const n of ["04-109", "04-118", "04-121"]) {
+    const name = n + " hall approach",
+      p = place(name);
+    assert.equal(p.status, "Permission");
+    assert.deepEqual(p.d, []);
+    assert.ok(!hostData.records.some((r) => r.key === p.key));
+    assert.ok(
+      !centralEndpoint({ key: p.key, walkable: true, access: "unknown" }),
+    );
+    assert.equal(
+      readProjectRouteLink(
+        "?from=" + encodeURIComponent(p.key),
+        hostData,
+        centralEndpoint,
+      ).start,
+      "",
+    );
+    assert.equal((await directions(hostData, name, "04-258")).route, null);
+    for (const mode of ["walk", "nosteps", "strict"] as const) {
+      assert.match(refusal("04-258", name, mode), /permission/i);
+      assert.match(refusal(name, "04-258", mode), /permission/i);
+    }
+  }
+  for (const n of [
+    "04-106",
+    "04-107",
+    "04-109",
+    "04-118",
+    "04-121",
+    "05-103",
+  ]) {
+    const record = hostData.records.find((r) => r.number === n)!;
+    const hint = relatedStop(record, hostData.records);
+    assert.ok(hint);
+    assert.equal(hint.target, undefined);
+    assert.match(hint.text, /permission|authorization/i);
+    assert.equal(
+      relatedStop({ ...record, access: "staff" }, hostData.records),
+      undefined,
+    );
+    assert.ok(!("path" in solve(request("04-258", n))));
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("the high 06-213 label only refers to the separate Floor 2 theatre stop", () => {
+  const entries = db.places.filter((p) => p.n === "06-213");
+  assert.equal(entries.length, 2);
+  const upper = entries.find((p) => p.volumeOnly)!,
+    theatre = entries.find((p) => !p.volumeOnly)!;
+  assert.equal(upper.key, "rm-1487353-3dc24c998731");
+  assert.equal(theatre.key, "rm-694-2530f6583825");
+  assert.equal(upper.relatedKey, theatre.key);
+  assert.equal(upper.status, "Hold");
+  assert.deepEqual(upper.d, []);
+  const original: Pick<
+    IndoorRecord,
+    "key" | "levelId" | "access" | "walkable"
+  > = {
+    key: upper.key,
+    levelId: 1_487_353,
+    walkable: true,
+    access: "unknown" as const,
+  };
+  const lower = { ...original, key: theatre.key, levelId: 694 };
+  const hint = relatedStop(original, [original, lower]);
+  assert.equal(hint?.target, lower);
+  assert.match(hint!.text, /above the seats.*Floor 2/i);
+  assert.equal(
+    relatedStop(original, [{ ...lower, access: "staff" }])?.target,
+    undefined,
+  );
+  assert.ok(!centralEndpoint(original));
+  assert.ok(centralEndpoint(lower));
+  const req = { ...request("06-207", "04-258"), to: upper.key };
+  const blocked = solve(req);
+  assert.ok("error" in blocked && /Floor 2/.test(blocked.error));
+  const result = solve({ ...req, to: theatre.key });
+  assert.ok("path" in result);
+  assert.equal(result.path.nodes.at(-1)?.id, "central:737");
+  assert.equal(result.path.nodes.at(-1)?.levelId, 694);
+});
+
+test("the washroom entrance is only a nearby reference for 07-220", () => {
+  const project = host("07-220", "07-225");
+  const [original, target] = project.records;
+  target.levelId = 311;
+  assert.equal(place("07-220").status, "Hold");
+  const hint = relatedStop(original, project.records);
+  assert.equal(hint?.target, target);
+  assert.match(hint!.text, /outside 07-225.*does not reach 07-220/i);
+  assert.ok(!centralEndpoint(original));
 });

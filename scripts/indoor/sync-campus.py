@@ -39,11 +39,11 @@ def build_option(graph,viewer,sourcefile,checks,project):
     ramps={str(x['nativeRampId']):x for x in facts['indoorRamps']['ramps']}
     clean=[]; shifts=[]; plane={}
     def allowed(e):
-        return not any(e.get(k) for k in ['entry','within','need','staff','controlled','permission']) and e.get('option') is None
+        return not any(e.get(k) for k in ['entry','within','need','staff','controlled','permission']) and e.get('option') is None and e.get('requiresClosed') is None
     for i,e in enumerate(g['e']):
         if not allowed(e):continue
         a,b=e['a'],e['b']
-        row=select(e,'a b m k via door gateEnd flags change')
+        row=select(e,'a b m k via door gateEnd flags change sillMm')
         row['sourceIndex']=i
         if 'change' in row:
             h=g['t'][row['change']]
@@ -86,27 +86,122 @@ def build_option(graph,viewer,sourcefile,checks,project):
         anchors.append(dict(key=p['key'],levelId=levels[f][0],point=[x,-y]))
     check(len({a['key'] for a in anchors})==len(anchors),'Duplicate landing key')
     overlay['anchors']=anchors
-    # A raised arrival may have a different level than its label. Lecture
-    # theatres have two independent entrances. Keep each real door position.
+    # Export one camera choice for each public arrival. The three theatres
+    # have reviewed upper thresholds. Other paired doors must match exact
+    # outside portals from the native arrival audit or a checked setback.
     approvals={'04-112':(311,1487816,[1032294]), '04-S103':(311,1487816,[None]),
+               '04-124':(311,1487816,[None]),
                '07-152':(311,311,[1028509,1026804]),
                '08-164':(1487816,1487816,[2064074,2064122]),
                '08-166':(1487816,1487816,[2064154,1514947])}
+    # Consume native_arrivals.py's checked table, including deliberate
+    # standoffs. Wall-defined openings without a native owner are reported
+    # separately and need both reviewed wall faces. Never infer by distance.
+    from math import dist
+    checked=set()
+    for file,allowedKinds in [
+        ('arrival-bindings.csv',{'Exact portal','Portal setback','Normal setback'}),
+        ('arrival-bindings-openings.csv',{'Wall opening'})]:
+        for row in read_rows(checks/file):
+            if row['Status']!='Direct' or row['Binding kind'] not in allowedKinds:continue
+            u=int(row['Arrival vertex']);door=int(row['Door ID'])
+            x,y,f=g['v'][u]
+            check(row['Native floor']==f and 0<=float(row['Coordinate error mm'])<0.1
+                  and dist((float(row['Arrival X ft']),float(row['Arrival Y ft'])),(x,-y))<=1e-7,
+                  'Stale camera coordinate '+row['Number'])
+            if row['Binding kind']=='Wall opening':
+                check(row['Destination face'] and row['Outside face']
+                      and row['Destination face']!=row['Outside face'],'Missing face evidence')
+            else:
+                check(row['Exact outside portal'].startswith(f"door:{levels[f][0]}:{door}:")
+                      and row['Outside place key']!=row['Source key'],'Wrong native portal')
+            checked.add((row['Source key'],u,door,f))
+    anchored={a['key'] for a in anchors}
+    direct={p['key'] for p in g['places'] if p['status']=='Direct' and p['n']!='04-445'}
     arrivals=[]
+    reviewed=set()
     for p in g['places']:
-        if p['n'] not in approvals:continue
-        sourceId,levelId,wanted=approvals[p['n']]
-        check(p['key'].startswith('rm-'+str(sourceId)+'-') and p['status']=='Direct','Recheck arrival '+p['n'])
+        key=p['key']
+        if key not in direct or key in anchored:continue
+        name=p['n']
+        check(p['d'] and p['d']==p['r'],'Check public arrival set '+name)
         doors=dict(p.get('doors',[]))
-        check(p['d']==p['r'] and [doors.get(i)for i in p['d']]==wanted,'Arrival doors changed')
+        if name in approvals:
+            sourceId,levelId,wanted=approvals[name]
+            check([doors.get(i) for i in p['d']]==wanted,'Arrival doors changed '+name)
+            reviewed.add(name)
+        else:
+            # Retain the label's native level, including raised approaches
+            # where the actual door belongs to the adjoining physical plane.
+            sourceId=int(key.split('-')[1])
+            levelId=levels[g['v'][p['d'][0]][2]][0]
+            check(len(set(doors.values()))==len(p['d']) and set(doors)==set(p['d']),
+                  'One distinct door required for each approach '+name)
+            for i in p['d']:
+                check((key,i,doors[i],g['v'][i][2]) in checked,'Unbound arrival '+name)
+        check(key.startswith('rm-'+str(sourceId)+'-'),'Check arrival identity '+name)
         pts=[]
         for i in p['d']:
             x,y,f=g['v'][i]
-            check(levels[f][0]==levelId,'Arrival height changed')
+            check(levels[f][0]==levelId,'Arrival height changed '+name)
             pts.append(dict(door=doors.get(i),point=[x,-y]))
-        arrivals.append(dict(key=p['key'],sourceLevelId=sourceId,levelId=levelId,points=pts))
-    check(len(arrivals)==len(approvals) and not {a['key'] for a in anchors}&{a['key'] for a in arrivals},'Check arrival overrides')
+        row=dict(key=key,sourceLevelId=sourceId,levelId=levelId,points=pts)
+        if name=='04-124':
+            check(key=='rm-311-2054e6ddb852' and p['kind']=='Hallway alias','Check rotunda sign')
+            row['area']=p['t']
+        arrivals.append(row)
+    check(reviewed==set(approvals) and anchored|{a['key'] for a in arrivals}==direct,
+          'Every Direct visitor stop must retain its camera targets')
     overlay['arrivals']=arrivals
+    # The native project predates these separate hall positions. Publish only
+    # independently approved public stops, never a point inside the related room.
+    bykey={p['key']:p for p in g['places']}
+    hall_specs={
+        'landing:07-239:2375155:upper':('07-239 East landing','1','Upper hall only · stop before the slope'),
+        'landing:07-239:2374473:upper':('07-239 West landing','1','Upper hall only · stop before the slope'),
+        'approach:04-127:hall':('04-127 hall approach','1','04-126 by the lower ramp · no room entry'),
+        'approach:04-420:hall':('04-420 hall approach','4','04-402 corridor only · no room entry'),
+    }
+    restricted={'approach:04-'+suffix+':hall' for suffix in ('109','118','121')}
+    hall_keys={k for k in bykey if k.startswith(('approach:','landing:07-239:'))}
+    check(hall_keys==set(hall_specs)|restricted,'Review changed hall stops')
+    for key in restricted:
+        row=bykey[key]
+        check(row['status']=='Permission' and not row['d'] and key not in anchored,
+              'Controlled corridor must stay out of visitor stops')
+    halls=[]
+    for key,(number,f,label) in hall_specs.items():
+        row=bykey[key]
+        check(row['n']==number and row['b']==number[:2] and row['p']==row['textPlane']==f
+              and row['status']=='Direct' and row['d']==row['r'] and len(row['d'])==1
+              and g['v'][row['d'][0]][2]==f and row['supplement'] and not row['directory']
+              and row['kind'] in ('Approach','Landing') and not row.get('doors') and key in anchored,
+              'Review public hall stop '+key)
+        halls.append(dict(key=key,number=number,name=label,building=row['b'],plane=f,
+                         levelId=levels[f][0],elevationFeet=levels[f][1],upper=row['kind']=='Landing'))
+    overlay['hallStops']=halls
+    # Relationships describe nearby choices. Do not transfer endpoint lists,
+    # merge duplicate numbers, or assign a route to a drawing reference.
+    refs=[]
+    for p in g['places']:
+        if not p.get('relatedKey'):continue
+        target=bykey[p['relatedKey']]
+        check(p['status'] in ('Local','Hold') and target['key']!=p['key'],
+              'Review changed related stop '+p['n'])
+        if p.get('volumeOnly'):
+            check(p['key']=='rm-1487353-3dc24c998731' and not p['d'] and not p['r']
+                  and target['key']=='rm-694-2530f6583825' and target['p']=='2'
+                  and target['status']=='Direct' and target['doors']==[[737,1352555]],
+                  'Review lecture theatre entrance')
+            reason='volume'
+        elif target['key'] in restricted:reason='permission'
+        elif target['key'] in hall_specs:reason='hall'
+        elif target['status']!='Direct':reason='staff'
+        else:reason='nearby'
+        refs.append(dict(key=p['key'],relatedKey=target['key'],number=p['n'],label=target['n'],
+                         reason=reason,levelId=levels[target['p']][0]))
+    check(sum(item['reason']=='volume' for item in refs)==1,'Expected a single theatre volume')
+    overlay['references']=refs
     dump(indoor/'campus-hallways.json',overlay)
     names={}
     # The campus plan uses nearest stops only as scope tags. Do not assign
@@ -131,10 +226,13 @@ def build_option(graph,viewer,sourcefile,checks,project):
     # Only ordinary walking and local stops are projected into native directions.
     # Keep stable graph indices. Permission, staff, trial and within-room edges
     # are absent even if an unrecognized host tries to enable such a flag.
-    places=[select(p,'n key b d doors role status') for p in g['places']]
+    places=[select(p,'n key b d doors role status approachSills volumeOnly relatedKey') for p in g['places']]
+    for row in places:
+        if row['key'] in hall_specs and row['key'].startswith('approach:'):
+            row['hallNotice']=bykey[row['key']]['note']
     transfers=[select(h,'k id name steps up uncertain width maxGrade gap') if allowed(h) and h.get('service')=='Campus through' else {} for h in g['t']]
     data=dict(source=source,graph=sha(src),v=g['v'],e=clean,t=transfers,reference=g['reference'],places=places,levels=levels,buildings=[names.get(i,'') for i in range(len(g['v']))])
-    check(len(shifts)==52 and len(places)==1859 and len({p['key']for p in places})==len(places),'Review revised input')
+    check(len(shifts)==52 and len(places)==1866 and len({p['key']for p in places})==len(places),'Review revised input')
     dump(output/'network.json',data)
     dump(output/'stops.json',[p['key'] for p in places if p['d'] and p['n']!='04-445'])
     # A bundled example is a pair of existing ordinary destinations.

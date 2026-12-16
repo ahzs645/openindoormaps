@@ -2,6 +2,8 @@ import {
   selectTrip,
   type PausedTrip,
 } from "../indoor-project/campus-selection";
+import { campusNavigationData } from "../indoor-project/campus-hallways";
+import { CampusUpperHall } from "../indoor-project/campus-upper-hall";
 import { blankStyles } from "../indoor-project/campus-basemap";
 import {
   centralAvailable,
@@ -722,6 +724,9 @@ export default function IndoorProjectPage() {
       setCentral(useCentral);
       const incompatible =
         new URLSearchParams(search).has("central") && !useCentral;
+      const linkedData = useCentral
+        ? campusNavigationData(p.dataset)
+        : p.dataset;
       const linkedRoute = incompatible
         ? {
             start: "",
@@ -733,12 +738,12 @@ export default function IndoorProjectPage() {
           }
         : readProjectRouteLink(
             search,
-            p.dataset,
+            linkedData,
             useCentral ? centralEndpoint : undefined,
           );
       setStart(linkedRoute.start);
       if (useCentral && (linkedRoute.start || linkedRoute.end)) {
-        const first = p.dataset.records.find(
+        const first = linkedData.records.find(
           (r) => r.key === (linkedRoute.start || linkedRoute.end),
         );
         const entryFloor =
@@ -1636,6 +1641,12 @@ export default function IndoorProjectPage() {
   const campus = useCampusOptions(data?.source, stairExclusions.ids);
   const supportsCampus = centralAvailable(data) && !dirty;
   const centralProfile = supportsCampus && !review && !editing ? central : null;
+  // Only the central picker and worker see supplementary hall stops.
+  const campusData = useMemo(
+    () => (supportsCampus && data ? campusNavigationData(data) : data),
+    [data, supportsCampus],
+  );
+  const navigationData = centralProfile ? campusData : data;
   const bundledVisitor =
     import.meta.env.VITE_UNBC_CENTRAL_BUNDLE === "1" &&
     (import.meta.env.VITE_UNBC_PROGRESSIVE === "1" ||
@@ -1660,7 +1671,7 @@ export default function IndoorProjectPage() {
     if (!supportsCampus || !data) return;
     if (next && !central) changePathGuides(true);
     const allowed = (key: string) => {
-      const r = data.records.find((t) => t.key === key);
+      const r = (next ? campusData : data)?.records.find((t) => t.key === key);
       return (
         !!r &&
         (next
@@ -1686,25 +1697,29 @@ export default function IndoorProjectPage() {
   };
   const openCampus = () => {
     const profile = centralProfile ?? mode;
+    const place = navigationData?.records.find((r) => r.key === selected);
     if (start || end) campus.open({ from: start, to: end, mode: profile });
-    else if (record && record.access !== "staff" && record.walkable)
-      campus.open({ place: record.key, mode: profile });
+    else if (place && place.access !== "staff" && place.walkable)
+      campus.open({ place: place.key, mode: profile });
     else campus.open({ levelIds, mode: profile });
   };
   const campusPicker = supportsCampus ? (
     <CampusNetworkPicker
       profile={centralProfile}
       fallbackMode={mode}
+      filters={campus.filters}
+      onFilters={campus.changeFilters}
       onChange={changeCentral}
       onOpen={openCampus}
     />
   ) : null;
   const centralResult = useCentralRoute(
-    data,
+    navigationData,
     start,
     end,
     centralProfile,
     stairExclusions.ids,
+    campus.filters,
   );
   const nativeResult = useProjectRoute(
     centralProfile ? undefined : data,
@@ -3664,7 +3679,7 @@ export default function IndoorProjectPage() {
                     }}
                     onStructures={setShowStructures}
                     roomThree={view === "3d" || view === "relative"}
-                    data={data}
+                    data={navigationData ?? data}
                     route={route}
                     calculating={routeCalculation.calculating}
                     preparingRoutes={routeCalculation.preparing}
@@ -3780,6 +3795,14 @@ export default function IndoorProjectPage() {
                     onPathGuides={changePathGuides}
                     showHeldPaths={heldPaths}
                     onHeldPaths={changeHeldPaths}
+                  />
+                )}
+                {centralProfile && !route && view === "2d" && selected && (
+                  <CampusUpperHall
+                    data={data}
+                    selected={selected}
+                    levels={levelIds}
+                    building={building}
                   />
                 )}
                 <ProjectRouteFocus

@@ -29,9 +29,14 @@
 .maplibregl-map .campus-landings button.campus-landing[data-kind="elevator"] {
   --landing: #244b69;
 }
+/* Shrink only the visible symbol. Keep the 18 px button, focus ring,
+   landing coordinate, direction label and tap action unchanged. */
 .campus-landing-icon {
   display: grid;
   place-items: center;
+  box-sizing: border-box;
+  max-width: var(--rise-icon-limit, none);
+  max-height: var(--rise-icon-limit, none);
   width: 10px;
   height: 10px;
   margin: auto;
@@ -47,6 +52,11 @@
   font:
     700 12px / 1 system-ui,
     sans-serif;
+}
+.campus-landing[data-compact-rise] .campus-landing-icon {
+  color: transparent;
+  border-width: 1px;
+  box-shadow: none;
 }
 .campus-landing-text {
   visibility: hidden;
@@ -138,4 +148,51 @@
 }
 .campus-landings[data-trip="true"] .campus-landing[aria-expanded="true"] {
   z-index: 4;
+}
+
+.campus-picker label.campus-filter {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px !important;
+  min-height: 34px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.campus-picker label.campus-filter input[type="checkbox"] {
+  accent-color: #12675c;
+  margin: 0;
+  width: 17px;
+  height: 17px;
+  min-height: 17px;
+}
+.campus-picker .campus-closures {
+  border-block: 1px solid #cce3dd;
+}
+.campus-picker .campus-closures summary {
+  padding: 8px 0;
+}
+
+.maplibregl-map .campus-upper-hall {
+  pointer-events: none;
+  padding: 4px 8px;
+  color: white;
+  background: #164b48;
+  border: 1px solid white;
+  border-radius: 6px;
+  font:
+    600 12px/1.4 system-ui,
+    sans-serif;
+  white-space: nowrap;
+}
+.campus-upper-hall::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  transform: translateX(-50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #164b48;
+  border: 1px solid white;
 }

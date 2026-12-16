@@ -1,4 +1,10 @@
 import { useEffect, useState } from "react";
+import {
+  campusFilterNote,
+  closedVestibuleDoors,
+  defaultCampusFilters,
+  type CampusFilters,
+} from "./campus-filters";
 import stopKeys from "../campus-map/stops.json";
 import type {
   CentralPath,
@@ -8,7 +14,12 @@ import type {
 } from "../campus-map/solve";
 import { matchesCampusSource, type CampusProfile } from "./campus-link";
 import type { IndoorDataset, IndoorRecord } from "./contract";
-import { projectNavigationSteps, projectFloorName } from "./navigation-steps";
+import {
+  projectNavigationSteps,
+  projectFloorName,
+  NAVIGATION_STEP_RULES,
+  type ProjectStep,
+} from "./navigation-steps";
 import { geographicPoint } from "./routing";
 import type { ProjectRoute } from "./viewer-routing";
 
@@ -92,7 +103,7 @@ export function toCentralRoute(
   };
 }
 
-/** The closed list is built by the host from actual stair exclusions.
+/** The host can exclude native stairs, disabled connectors and tested doors.
  * This worker never receives a trial, staff override or corridor grant. */
 function requestCentral(
   input: CentralRequest,
@@ -138,10 +149,14 @@ export async function routeCentral(
   mode: CampusProfile,
   excluded: readonly number[],
   signal: AbortSignal,
+  filters: CampusFilters = defaultCampusFilters,
 ): Promise<CentralResult> {
   if (!centralAvailable(data))
     return failure("The current project needs its own route network.");
-  const closed = new Set(excluded.map(String));
+  const closed = new Set([
+    ...excluded.map(String),
+    ...closedVestibuleDoors(filters),
+  ]);
   if (data.records.length > 0) {
     for (const key of [from, to]) {
       const p = data.records.find((q) => q.key === key);
@@ -157,10 +172,18 @@ export async function routeCentral(
       }
   }
   const reply = await requestCentral(
-    { from, to, mode, closed: [...closed] },
+    {
+      from,
+      to,
+      mode,
+      closed: [...closed],
+      avoidSills: filters.avoidSills === true,
+    },
     signal,
   );
-  if ("error" in reply) return failure(reply.error);
+  const note = campusFilterNote(mode, filters);
+  if ("error" in reply)
+    return failure([reply.error, note].filter(Boolean).join(" "));
   if (
     reply.path.nodes.some(
       (n) =>
@@ -176,17 +199,196 @@ export async function routeCentral(
     );
   return {
     route: toCentralRoute(data, reply.path),
-    warnings: reply.path.warnings,
+    warnings: note ? [note, ...reply.path.warnings] : reply.path.warnings,
   };
 }
+/** At either end of the trip a side passage can have several legs shorter
+ * than the heading threshold. Only cue a corner when its immediate and net
+ * direction agree, with at least a full heading's displacement to the side.
+ * This keeps a short doorway tap or a jog back to the main axis silent. */
+function terminalCorners(data: IndoorDataset, steps: ProjectStep[]) {
+  type Point = ProjectStep["pointsFeet"][number];
+  const span = (a: Point, b: Point) =>
+    Math.hypot(b[0] - a[0], b[1] - a[1]) *
+    data.alignment.horizontalMetresPerFoot;
+  const side = (a: Point, p: Point, b: Point) => {
+    const x = p[0] - a[0],
+      y = p[1] - a[1],
+      u = b[0] - p[0],
+      v = b[1] - p[1];
+    const cross = x * v - y * u,
+      dot = x * u + y * v;
+    // Require a pronounced corner between 60 and 120 degrees.
+    return Math.abs(cross) < Math.sqrt(3) * Math.abs(dot) || cross === 0
+      ? null
+      : cross > 0
+        ? "left"
+        : "right";
+  };
+  const heading = NAVIGATION_STEP_RULES.headingLegMetres;
+  const start = steps[0];
+  const first =
+    start?.type === "depart" &&
+    start.distanceMeters < heading &&
+    steps[1]?.type === "turn"
+      ? steps[1]
+      : start;
+  const last = steps.at(-2);
+  const split = (step: ProjectStep | undefined, reverse: boolean) => {
+    if (
+      !step ||
+      step.type === "floor-change" ||
+      step.networkType === "raised-threshold"
+    )
+      return;
+    const points = reverse ? [...step.pointsFeet].reverse() : step.pointsFeet;
+    const j = points.findLastIndex(
+      (p, i) => i > 0 && span(points[i - 1], p) >= heading,
+    );
+    if (j < 1 || j + 2 >= points.length) return;
+    const p = points[j],
+      before = points[j - 1],
+      after = points[j + 1],
+      end = points.at(-1)!;
+    const bend = side(before, p, after);
+    if (
+      !bend ||
+      span(p, end) < heading ||
+      span(p, after) < heading / 2 ||
+      bend !== side(before, p, end)
+    )
+      return;
+    const direction = reverse ? (bend === "right" ? "left" : "right") : bend;
+    const i = reverse ? points.length - 1 - j : j;
+    const tail = step.pointsFeet.slice(i);
+    let distance = 0;
+    for (let k = 1; k < tail.length; k++)
+      distance += span(tail[k - 1], tail[k]);
+    step.pointsFeet = step.pointsFeet.slice(0, i + 1);
+    step.distanceMeters -= distance;
+    steps.splice(steps.indexOf(step) + 1, 0, {
+      type: "turn",
+      turnKind: "turn",
+      turnDirection: direction,
+      message: "Turn " + direction,
+      levelId: step.levelId,
+      building: step.building,
+      position: geographicPoint(data, p),
+      pointsFeet: tail,
+      distanceMeters: distance,
+    });
+    // A short departure hook can invert a smoothed "left" or "right".
+    if (reverse && step !== start && step.type === "turn") {
+      const near = side(start.pointsFeet.at(-2)!, end, points.at(-2)!);
+      if (near && near !== step.turnDirection) {
+        step.turnKind = "turn";
+        step.turnDirection = near;
+        step.message = "Turn " + near;
+      }
+    }
+  };
+  if (steps.at(-1)?.type === "arrive") split(last, false);
+  if (start?.type === "depart") split(first, true);
+}
+
+/** A straight corridor can contain dozens of short legs where doors join it.
+ * Measure its heading as one run. Expand all original points immediately after
+ * classifying turns, keeping the saved route and its edge identities intact. */
+function centralWalkingSteps(
+  data: IndoorDataset,
+  route: ProjectRoute,
+  departure: string,
+  destination: string,
+) {
+  type Path = ProjectRoute["paths"][number];
+  type Point = Path["pointsFeet"][number];
+  const paths: Path[] = [];
+  const restore = new Map<Point, Point[]>();
+  let run: Path | undefined;
+  let building: string | undefined;
+  for (const [i, path] of route.paths.entries()) {
+    const edge = route.edges[i];
+    const start = route.reviewedPortalNodes?.[i];
+    const [a, b] = path.pointsFeet;
+    // Never combine flights, sills, unclassified geometry or curved paths.
+    if (
+      !start ||
+      start.id !== edge?.from ||
+      path.edgeIds.length !== 1 ||
+      path.edgeIds[0] !== edge.id ||
+      !["walk", "door", "opening"].includes(edge.kind) ||
+      edge.connectorId ||
+      edge.accessible === "no" ||
+      path.levelIds.length !== 1 ||
+      path.pointsFeet.length !== 2 ||
+      path.curveRanges?.length ||
+      path.roomCenter ||
+      a[2] !== b[2] ||
+      route.reviewedDoorSills?.some((s) => s.edgeId === edge.id)
+    ) {
+      paths.push(path);
+      run = undefined;
+      continue;
+    }
+    if (
+      run &&
+      !start.roomKey &&
+      building === start.building &&
+      run.levelIds[0] === path.levelIds[0]
+    ) {
+      const [u, v] = run.pointsFeet;
+      const x = v[0] - u[0],
+        y = v[1] - u[1],
+        dx = b[0] - a[0],
+        dy = b[1] - a[1];
+      const dot = x * dx + y * dy;
+      // Compare directions independently of the lengths. Reversals and
+      // corners must start a fresh run, even with identical XY endpoints.
+      if (
+        a[0] === v[0] &&
+        a[1] === v[1] &&
+        a[2] === v[2] &&
+        dot > 0 &&
+        Math.abs(x * dy - y * dx) <= 1e-7 * dot
+      ) {
+        const end: Point = [...b];
+        const original = restore.get(v) ?? [v];
+        original.push(b);
+        restore.delete(v);
+        restore.set(end, original);
+        run.edgeIds.push(edge.id);
+        run.pointsFeet[1] = end;
+        continue;
+      }
+    }
+    building = start.building;
+    run = { ...path, edgeIds: [edge.id], pointsFeet: [a, b] };
+    paths.push(run);
+  }
+  const steps = projectNavigationSteps(
+    data,
+    { ...route, paths },
+    departure,
+    destination,
+  );
+  terminalCorners(data, steps);
+  for (const step of steps) {
+    step.pointsFeet = step.pointsFeet.flatMap((p, i) =>
+      i === 0 ? [p] : (restore.get(p) ?? [p]),
+    );
+  }
+  return steps;
+}
+
 export function centralStepInstructions(
   data: IndoorDataset,
   route: ProjectRoute,
   departure: string,
   destination: string,
 ) {
-  const steps = projectNavigationSteps(data, route, departure, destination);
-  if (!("campusChanges" in route)) return steps;
+  if (!("campusChanges" in route))
+    return projectNavigationSteps(data, route, departure, destination);
+  const steps = centralWalkingSteps(data, route, departure, destination);
   const changes = (route as CentralRoute).campusChanges;
   let i = 0;
   for (const step of steps) {
@@ -226,8 +428,9 @@ export function useCentralRoute(
   to: string,
   mode: CampusProfile | null,
   excluded: readonly number[],
+  filters: CampusFilters = defaultCampusFilters,
 ) {
-  const signature = JSON.stringify([from, to, mode, excluded]);
+  const signature = JSON.stringify([from, to, mode, excluded, filters]);
   const [answer, setAnswer] = useState<{
     data: IndoorDataset;
     signature: string;
@@ -243,7 +446,15 @@ export function useCentralRoute(
     const save = (value: CentralResult) => {
       if (!controller.signal.aborted) setAnswer({ data, signature, value });
     };
-    void routeCentral(data, from, to, mode, excluded, controller.signal)
+    void routeCentral(
+      data,
+      from,
+      to,
+      mode,
+      excluded,
+      controller.signal,
+      filters,
+    )
       .then(save)
       .catch(() =>
         save(
@@ -253,7 +464,7 @@ export function useCentralRoute(
         ),
       );
     return () => controller.abort();
-  }, [data, mode, signature, from, to, request, excluded]);
+  }, [data, mode, signature, from, to, request, excluded, filters]);
   const current =
     request && answer && answer.data === data && answer.signature === signature
       ? answer.value

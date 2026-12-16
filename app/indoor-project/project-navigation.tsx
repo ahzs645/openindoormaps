@@ -1,5 +1,7 @@
 import { campusLevelName } from "./campus-link";
 import { centralEndpoint, centralStepInstructions } from "./central-routing";
+import { campusStopPoint, campusReference } from "./campus-hallways";
+import { CampusReference } from "./campus-reference";
 import { CampusPathLegend } from "./campus-options";
 import { isHorizontalCirculationAnnotation } from "./horizontal-circulation-annotations";
 import type { ProjectRouteDiagnostic } from "./route-diagnostics";
@@ -290,7 +292,7 @@ export function ProjectNavigation({
       data.records
         .filter(
           (r) =>
-            ((central && centralEndpoint(r)) ||
+            ((central && (centralEndpoint(r) || campusReference(r.key))) ||
               (!isHorizontalCirculationAnnotation(data, r) &&
                 isPlaceSearchCandidate(r, query, showPassThroughPlaces))) &&
             (!r.circulation ||
@@ -336,7 +338,7 @@ export function ProjectNavigation({
     if (
       record &&
       !record.stair &&
-      !(central && centralEndpoint(record)) &&
+      !(central && (centralEndpoint(record) || campusReference(record.key))) &&
       !isRestrictedArea(record) &&
       (isVisitorHallway(record) ||
         isHorizontalCirculationAnnotation(data, record) ||
@@ -402,6 +404,20 @@ export function ProjectNavigation({
     };
   }, [following, map]);
   const choose = (r: IndoorRecord) => {
+    if (central && r.properties?.centralHallStop === true) {
+      const at = campusStopPoint(data, r);
+      if (!at) return;
+      onPick("area", r.key);
+      onFloor(r.levelId);
+      if (map)
+        fitProjectPlaceBounds(map, new LngLatBounds(at, at), {
+          maxZoom: 21,
+          pitch: roomThree ? 55 : 0,
+          bearing: map.getBearing(),
+          duration: 500,
+        });
+      return;
+    }
     if (onLocate) {
       onLocate(r.key);
       return;
@@ -862,7 +878,8 @@ export function ProjectNavigation({
                 </div>
               )}
               {record &&
-                ((central && centralEndpoint(record)) ||
+                ((central &&
+                  (centralEndpoint(record) || campusReference(record.key))) ||
                   isRestrictedArea(record) ||
                   !isPassThroughPlace(record) ||
                   showPassThroughPlaces) && (
@@ -919,7 +936,10 @@ export function ProjectNavigation({
                       </p>
                     ) : (
                       !record.arrivalNodeId &&
-                      !(central && centralEndpoint(record)) && (
+                      !(
+                        central &&
+                        (centralEndpoint(record) || campusReference(record.key))
+                      ) && (
                         <p className="project-access-note">
                           Entrance needs review before directions are available.
                         </p>
@@ -928,7 +948,15 @@ export function ProjectNavigation({
                     {managedLocation && (
                       <LocationDetails location={managedLocation} />
                     )}
+                    {central && !isRestrictedArea(record) && (
+                      <CampusReference
+                        selected={record}
+                        records={data.records}
+                        onView={choose}
+                      />
+                    )}
                     {central &&
+                      !campusReference(record.key) &&
                       !centralEndpoint(record) &&
                       !isRestrictedArea(record) && (
                         <p className="project-access-note">

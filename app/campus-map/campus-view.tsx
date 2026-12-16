@@ -5,6 +5,10 @@ import { gunzipSync, strFromU8 } from "fflate";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { loadExcludedStairs } from "../indoor-project/stair-exclusions";
+import {
+  campusFilterHandoff,
+  loadCampusFilters,
+} from "../indoor-project/campus-filters";
 import asset from "./atlas.bin?url";
 import manifest from "./manifest.json";
 import {
@@ -29,24 +33,9 @@ async function loadAtlas(
   const content = strFromU8(gunzipSync(bytes));
   const key = "/*CAMPUS_HANDOFF*/location.hash";
   if (content.split(key).length !== 2) throw new Error("Incompatible viewer");
-  // A host may only suppress stairs. Query strings cannot add a grant,
-  // trial or override. Keep the byte-checked, standalone atlas intact.
   const excludedIds =
     excluded ?? loadExcludedStairs(manifest.source.modelSha256);
-  const ids = new Set(
-    excludedIds.filter((id) => Number.isSafeInteger(id) && id > 0).map(String),
-  );
-  const closures = JSON.stringify([...ids]);
-  const query = JSON.stringify(hash).replaceAll("<", String.raw`\u003c`);
-  // This expression runs after unpack and before the initial route.
-  const handoff =
-    ids.size === 0
-      ? query
-      : "(settings.closed=db.t.filter(t=>(t.k==='stairs'||t.k==='local-steps')&&" +
-        closures +
-        ".includes(t.id)).map(t=>t.id)," +
-        query +
-        ")";
+  const handoff = campusFilterHandoff(hash, excludedIds, loadCampusFilters());
   return content.replace(key, () => handoff);
 }
 

@@ -12,6 +12,7 @@ import {
   matchesCampusSource,
   campusProjectLink,
   campusFloorChoices,
+  campusFloorForLevels,
   campusScopeDetail,
 } from "../indoor-project/campus-link";
 import {
@@ -20,10 +21,13 @@ import {
   centralStepInstructions,
   routeCentral,
 } from "../indoor-project/central-routing";
+import { CampusReference } from "../indoor-project/campus-reference";
+import { CampusUpperHall } from "../indoor-project/campus-upper-hall";
 import { CampusGuides } from "../indoor-project/campus-guides";
 import {
-  campusArrivalChoices,
-  campusStopPoint,
+  campusFocusTargets,
+  campusReference,
+  campusVisitorRecords,
   type CampusArrival,
 } from "../indoor-project/campus-hallways";
 import { useStairExclusions } from "../indoor-project/stair-exclusions";
@@ -381,8 +385,8 @@ function DoorChoice({
         <strong>View a door for {place}</strong>
       </p>
       <p id="arrival-info">
-        Choose an upper door to see its hallway approach. Directions select a
-        door separately.
+        Choose a door to see its hallway approach. Directions select a door
+        separately.
       </p>
       <div className="visitor-search">
         {options.map((item) => (
@@ -567,11 +571,14 @@ export default function ProgressiveVisitorPage() {
           ? centralProfileFromSearch(routeSearch())
           : null;
         setCentral(linkedCentral);
+        const linkedRecords = linkedCentral
+          ? campusVisitorRecords(next.shell)
+          : next.shell.records;
         const unavailable = link.has("central") && linkedCentral === null;
         const endpoint = (name: string) => {
           if (unavailable) return "";
           const key = link.get(name) ?? "";
-          const place = next.shell.records.find((record) => record.key === key);
+          const place = linkedRecords.find((record) => record.key === key);
           if (linkedCentral !== null) return campusEndpoint(place) ? key : "";
           return place &&
             (!isHorizontalCirculationAnnotation(next.shell, place) ||
@@ -584,7 +591,7 @@ export default function ProgressiveVisitorPage() {
         };
         const linkedStart = endpoint("from");
         const linkedEnd = endpoint("to");
-        const initialLevel = next.shell.records.find(
+        const initialLevel = linkedRecords.find(
           (record) => record.key === (linkedStart || linkedEnd),
         )?.levelId;
         const opening =
@@ -687,6 +694,11 @@ export default function ProgressiveVisitorPage() {
   }, [scopeKey, mode, locked]);
   const floorChoices =
     useCentral && client ? campusFloorChoices(client.manifest.scopes) : null;
+  // Fallback after a floor change must follow the same order as the picker.
+  // progressivePlaceScope still keeps an explicitly selected compatible view.
+  const navigationScopes = floorChoices
+    ? [...floorChoices.main, ...floorChoices.other]
+    : (client?.manifest.scopes ?? []);
   const selectedScope = client?.manifest.scopes.find(
     (scope) => scope.id === scopeId,
   );
@@ -874,14 +886,24 @@ export default function ProgressiveVisitorPage() {
     );
     return () => warmup.dispose();
   }, [client, routeIntent, routes]);
+  const campusRecords = useMemo(
+    () =>
+      client && compatibleCampus ? campusVisitorRecords(client.shell) : [],
+    [client, compatibleCampus],
+  );
+  const records = useCentral ? campusRecords : client?.shell.records;
   const roomPlaces = useMemo(
     () =>
-      client?.shell.records.filter(
-        (record) =>
-          (useCentral && campusEndpoint(record)) ||
-          !isHorizontalCirculationAnnotation(client.shell, record),
-      ) ?? [],
-    [client, useCentral],
+      client && records
+        ? records.filter(
+            (record) =>
+              (useCentral &&
+                ((record.access !== "staff" && campusReference(record.key)) ||
+                  campusEndpoint(record))) ||
+              !isHorizontalCirculationAnnotation(client.shell, record),
+          )
+        : [],
+    [client, records, useCentral],
   );
   const matches = client
     ? progressivePlaceSearchMatches(
@@ -891,13 +913,9 @@ export default function ProgressiveVisitorPage() {
         useCentral,
       )
     : [];
-  const selectedPlace = client?.shell.records.find(
-    (record) => record.key === selected,
-  );
-  const startPlace = client?.shell.records.find(
-    (record) => record.key === start,
-  );
-  const endPlace = client?.shell.records.find((record) => record.key === end);
+  const selectedPlace = records?.find((record) => record.key === selected);
+  const startPlace = records?.find((record) => record.key === start);
+  const endPlace = records?.find((record) => record.key === end);
   const unknownAccessEndpointRoles = [
     ...(startPlace?.access === "unknown" ? ["starting place"] : []),
     ...(endPlace?.access === "unknown" ? ["destination"] : []),
@@ -935,7 +953,9 @@ export default function ProgressiveVisitorPage() {
         roomPlaces.some(
           (record) =>
             record.key === key &&
-            ((useCentral && campusEndpoint(record)) ||
+            ((useCentral &&
+              ((record.access !== "staff" && campusReference(record.key)) ||
+                campusEndpoint(record))) ||
               !isVisitorHallway(record)),
         ),
       );
@@ -978,7 +998,9 @@ export default function ProgressiveVisitorPage() {
       { start, end },
       { central, next: requested, mode: profile },
       (key) => {
-        const place = client.shell.records.find((r) => r.key === key);
+        const place = (requested ? campusRecords : client.shell.records).find(
+          (r) => r.key === key,
+        );
         return requested === null
           ? !!place &&
               !isHorizontalCirculationAnnotation(client.shell, place) &&
@@ -988,6 +1010,23 @@ export default function ProgressiveVisitorPage() {
       pausedTrip.current,
     );
     pausedTrip.current = result.save;
+    if (central === null && result.next !== null && selectedScope) {
+      const untouched =
+        !shownScope && !selected && scopeId === client.manifest.defaultScopeId;
+      const origin = untouched
+        ? campusRecords.find((r) => r.key === (result.start || result.end))
+        : undefined;
+      // A fresh central visit starts on the journey's floor or Floor 1.
+      // Keep an explicitly chosen basement, reference or other storey.
+      const preferred = campusFloorChoices(
+        client.manifest.scopes,
+        untouched ? origin?.levelId : selectedScope.levelIds[0],
+      ).preferred;
+      if (preferred && preferred.id !== scopeId) {
+        setScopeId(preferred.id);
+        if (!untouched) showScope(preferred.id);
+      }
+    }
     setCentral(result.next);
     setProfile(result.mode);
     setStart(result.start);
@@ -1013,6 +1052,11 @@ export default function ProgressiveVisitorPage() {
       <CampusNetworkPicker
         profile={central}
         onChange={changeNetwork}
+        filters={campus.filters}
+        onFilters={(next) => {
+          resetDirections();
+          campus.changeFilters(next);
+        }}
         onOpen={openCampus}
         fallbackMode={profile}
       />
@@ -1049,16 +1093,11 @@ export default function ProgressiveVisitorPage() {
     (target === "start" ? endRef : startRef).current?.focus();
   };
   const scopeForPlace = (levelId: number, building: string) => {
-    return progressivePlaceScope(
-      client?.manifest.scopes ?? [],
-      scopeId,
-      levelId,
-      building,
-    );
+    return progressivePlaceScope(navigationScopes, scopeId, levelId, building);
   };
   const focusInstruction = (step: ProjectStep) => {
     const preview = progressiveInstructionPreview(
-      client?.manifest.scopes ?? [],
+      navigationScopes,
       scopeId,
       step,
     );
@@ -1082,25 +1121,13 @@ export default function ProgressiveVisitorPage() {
   };
   const focusTargets = (place?: VisitorPlace): CampusArrival[] => {
     if (!place) return [];
-    if (place.geographic)
-      return [
-        {
-          levelId: place.levelId,
-          position: place.geographic,
-          door: null,
-          label: "",
-        },
-      ];
-    if (!useCentral || !routeData || !campusEndpoint(place)) return [];
-    const point = campusStopPoint(routeData, place);
-    if (point)
-      return [
-        { levelId: place.levelId, position: point, door: null, label: "" },
-      ];
-    return campusArrivalChoices(routeData, place);
+    return campusFocusTargets(
+      place,
+      useCentral && routeData && campusEndpoint(place) ? routeData : undefined,
+    );
   };
   const locate = (key: string, door?: number | null) => {
-    const record = client?.shell.records.find((entry) => entry.key === key);
+    const record = records?.find((entry) => entry.key === key);
     if (!record || !client) return;
     const options = focusTargets(record);
     if (options.length > 1 && door == null) {
@@ -1269,6 +1296,7 @@ export default function ProgressiveVisitorPage() {
         central,
         excludedStairs,
         controller.signal,
+        campus.filters,
       );
       if (stale()) return;
       setRouteSummary({ transitPlaces: [], campusWarnings: result.warnings });
@@ -1412,11 +1440,7 @@ export default function ProgressiveVisitorPage() {
     : "Loading map…";
   const instruction = steps[activeStep];
   const instructionPreview = instruction
-    ? progressiveInstructionPreview(
-        client?.manifest.scopes ?? [],
-        scopeId,
-        instruction,
-      )
+    ? progressiveInstructionPreview(navigationScopes, scopeId, instruction)
     : undefined;
   let instructionWarning =
     "Check permission to pass through rooms on this route.";
@@ -1575,7 +1599,9 @@ export default function ProgressiveVisitorPage() {
               >
                 {(floorChoices?.main ?? client.manifest.scopes).map((scope) => (
                   <option value={scope.id} key={scope.id}>
-                    {scope.label}
+                    {floorChoices
+                      ? "Floor " + campusFloorForLevels(scope.levelIds)
+                      : scope.label}
                   </option>
                 ))}
                 {floorChoices && floorChoices.other.length > 0 && (
@@ -1668,9 +1694,20 @@ export default function ProgressiveVisitorPage() {
                     useCentral,
                   )}
                 </p>
-                {selectedUnavailable ? (
-                  <p>{selectedUnavailable}</p>
-                ) : (
+                {useCentral && (
+                  <CampusReference
+                    selected={selectedPlace}
+                    records={endpointPlaces}
+                    onView={(record) => locate(record.key)}
+                  />
+                )}
+                {selectedUnavailable &&
+                  !(
+                    useCentral &&
+                    selectedPlace.access !== "staff" &&
+                    campusReference(selectedPlace.key)
+                  ) && <p>{selectedUnavailable}</p>}
+                {!selectedUnavailable && (
                   <div className="visitor-place-actions">
                     <button onClick={() => selectEndpoint("start")}>
                       Start here
@@ -2122,6 +2159,18 @@ export default function ProgressiveVisitorPage() {
                       datum={current.context?.floorDatumFeet}
                     />
                   )}
+                  {useCentral &&
+                    !route &&
+                    mode === "2d" &&
+                    selected &&
+                    routeData && (
+                      <CampusUpperHall
+                        data={routeData}
+                        selected={selected}
+                        levels={current.scope.levelIds}
+                        building={current.scope.building}
+                      />
+                    )}
                   <RouteOverlay
                     key={
                       "route:" +
