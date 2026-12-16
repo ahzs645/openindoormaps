@@ -247,52 +247,7 @@ test("The public 3D map paints the campus before preloading one interior", async
   expect(files).toEqual(["campus", "1", "2"]);
 });
 
-test("Simple 2D switches between the detailed atlas and the coloured floor without losing a route", async ({
-  page,
-}) => {
-  test.setTimeout(90_000);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(base + "#/projects/campus");
-  await page.getByRole("link", { name: "Simple 2D" }).click();
-  const view = page.locator(".scene-viewport");
-  await expect(view).toHaveAttribute("data-layer", "interior", {
-    timeout: 30_000,
-  });
-  await expect(page.getByRole("button", { name: "Tilt up" })).toHaveCount(0);
-  await page.getByText("Map key", { exact: true }).click();
-  await expect(page.locator(".scene-key")).toContainText("shared pathways");
-  await page.getByText("Map key", { exact: true }).click();
-  await page.getByRole("button", { name: "Directions", exact: true }).click();
-  await page.getByRole("button", { name: "Try 08-155 to 10-1060" }).click();
-  await page.getByRole("button", { name: "Get directions" }).click();
-  await expect(page.getByTestId("route-summary")).toContainText("30.1 m", {
-    timeout: 20_000,
-  });
-  await page.getByRole("button", { name: "Start", exact: true }).click();
-  await expect(page.getByTestId("mobile-current-instruction")).toContainText(
-    "08-155",
-  );
-  await page.getByRole("button", { name: "Next step", exact: true }).click();
-  await expect(page.getByTestId("mobile-current-instruction")).toContainText(
-    "building 10",
-  );
-  await page.getByRole("button", { name: "Close", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Collapse map panel" })
-    .click({ position: { x: 15, y: 170 } });
-  await page.getByRole("link", { name: "3D map", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Tilt up" })).toBeVisible();
-  await expect(page.getByTestId("route-summary")).toContainText("30.1 m");
-  await page.getByRole("link", { name: "2D map", exact: true }).click();
-  await expect(page).toHaveURL(
-    /#\/projects\/campus\?profile=walk&from=.+&to=.+/,
-  );
-});
-
-test("Neighbouring buildings stay selectable on a phone campus overview", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+async function observeCampusLabels(page: Page) {
   await page.addInitScript(() => {
     const proto = CanvasRenderingContext2D.prototype;
     const draw = proto.fillText;
@@ -318,6 +273,67 @@ test("Neighbouring buildings stay selectable on a phone campus overview", async 
         ).campusLabels,
       ),
     );
+  return labels;
+}
+
+test("Simple 2D switches between the detailed atlas and the coloured floor without losing a route", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const labels = await observeCampusLabels(page);
+  await page.goto(base + "#/projects/campus");
+  await page.getByRole("link", { name: "Simple 2D" }).click();
+  const view = page.locator(".scene-viewport");
+  await expect(view).toHaveAttribute("data-layer", "interior", {
+    timeout: 30_000,
+  });
+  await expect(page.getByRole("button", { name: "Tilt up" })).toHaveCount(0);
+  await page.getByText("Map key", { exact: true }).click();
+  await expect(page.locator(".scene-key")).toContainText("shared pathways");
+  await page.getByText("Map key", { exact: true }).click();
+  await page.getByRole("button", { name: "Directions", exact: true }).click();
+  await page.getByRole("button", { name: "Try 08-155 to 10-1060" }).click();
+  await page.getByRole("button", { name: "Get directions" }).click();
+  await expect(page.getByTestId("route-summary")).toContainText("30.1 m", {
+    timeout: 20_000,
+  });
+  const handle = page.getByRole("button", { name: "Resize map panel" });
+  await expect
+    .poll(async () => {
+      const points = await labels();
+      const top = (await handle.boundingBox())?.y ?? 0;
+      return ["A", "B"].every(
+        (id) => points[id]?.[1] > 112 && points[id][1] + 14 < top,
+      );
+    })
+    .toBe(true);
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByTestId("mobile-current-instruction")).toContainText(
+    "08-155",
+  );
+  await page.getByRole("button", { name: "Next step", exact: true }).click();
+  await expect(page.getByTestId("mobile-current-instruction")).toContainText(
+    "building 10",
+  );
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Collapse map panel" })
+    .click({ position: { x: 15, y: 170 } });
+  await page.getByRole("link", { name: "3D map", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Tilt up" })).toBeVisible();
+  await expect(page.getByTestId("route-summary")).toContainText("30.1 m");
+  await page.getByRole("link", { name: "2D map", exact: true }).click();
+  await expect(page).toHaveURL(
+    /#\/projects\/campus\?profile=walk&from=.+&to=.+/,
+  );
+});
+
+test("Neighbouring buildings stay selectable on a phone campus overview", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const labels = await observeCampusLabels(page);
   await page.goto(base + "#/projects/campus/3d");
   const view = page.locator(".scene-viewport");
   await expect(view).toHaveAttribute("data-status", "ready", {

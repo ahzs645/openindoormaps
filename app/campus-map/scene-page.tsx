@@ -99,6 +99,11 @@ export default function CampusScenePage() {
   const host = useRef<HTMLDivElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<CampusView>();
+  const sheetHeight = useRef(0);
+  const frameMap = useCallback((height: number) => {
+    sheetHeight.current = height;
+    map.current?.setSheetHeight(height);
+  }, []);
   const pick = useRef<(n: string) => void>(() => {});
   const qs = new URLSearchParams({ profile });
   if (mode === "navigation") {
@@ -211,6 +216,7 @@ export default function CampusScenePage() {
         },
       );
       map.current = view;
+      view.setSheetHeight(sheetHeight.current);
       if (initial.place)
         view.focusPlace(
           places[initial.place.id].number,
@@ -338,6 +344,7 @@ export default function CampusScenePage() {
         routePreview={preview}
         sidebar={sidebar}
         sheetRequest={sheet}
+        onSheetHeightChange={frameMap}
       >
         <div className="scene-map" ref={container}>
           <div

@@ -379,6 +379,17 @@ export function createCampusView(
     controls.maxZoom = Math.max(42, fitScale * 24);
     focus(mid, fitScale);
   }
+  let bottomInset = 0;
+  const topInset = 112; // Mode switch and level picker on a phone.
+  function frameMap() {
+    if (!w || !h) return;
+    // Keep camera projection, canvas labels and ray picks in the same frame.
+    const shift =
+      bottomInset > 0 ? Math.max(70, (bottomInset - topInset) / 2) : 24;
+    camera.setViewOffset(w, h, w >= 768 ? -178 : 0, w >= 768 ? 0 : shift, w, h);
+    camera.updateProjectionMatrix();
+    change();
+  }
   function resize() {
     const old = w;
     w = host.clientWidth;
@@ -394,10 +405,7 @@ export function createCampusView(
     camera.right = w / 2;
     camera.top = h / 2;
     camera.bottom = -h / 2;
-    // Frame the drawing in the area beside the discovery card or above
-    // the collapsed sheet. Projected labels and ray picks share this offset.
-    camera.setViewOffset(w, h, w >= 768 ? -178 : 0, w >= 768 ? 0 : 70, w, h);
-    camera.updateProjectionMatrix();
+    frameMap();
     if (
       old &&
       (!shown || (plan && camera.zoom <= fitScale * 1.01)) &&
@@ -424,9 +432,13 @@ export function createCampusView(
     }
     const box = new THREE.Box3().setFromPoints(points),
       span = box.getSize(new THREE.Vector3()).length();
+    const available = w < 768 ? Math.max(150, h - bottomInset - topInset) : h;
     focus(
       box.getCenter(new THREE.Vector3()),
-      Math.max(fitScale * 1.65, (Math.min(w, h) * 0.72) / Math.max(24, span)),
+      Math.max(
+        fitScale * 1.65,
+        (Math.min(w, available) * 0.72) / Math.max(24, span),
+      ),
     );
   }
   function focusSelection() {
@@ -618,6 +630,12 @@ export function createCampusView(
   notify("outline");
   load("campus");
   return {
+    setSheetHeight(height: number) {
+      if (height === bottomInset) return;
+      bottomInset = height;
+      frameMap();
+      if (route && !step) focusJourney();
+    },
     setPlan(value: boolean) {
       if (plan === value) return;
       plan = value;

@@ -23,6 +23,7 @@ interface MapSectionLayoutProps {
   showDesktopSidebar: boolean;
   sidebar: ReactNode;
   sheetRequest?: { state: MobileSheetState };
+  onSheetHeightChange?: (pixels: number) => void;
 }
 
 const SPRING = "transform 0.35s cubic-bezier(0.32, 0.72, 0, 1)";
@@ -97,6 +98,7 @@ export function MapSectionLayout({
   showDesktopSidebar,
   sidebar,
   sheetRequest,
+  onSheetHeightChange,
 }: MapSectionLayoutProps) {
   const isOverlayPanel = desktopPanelPlacement === "overlay";
   const [mobileSheetState, setMobileSheetState] =
@@ -172,6 +174,19 @@ export function MapSectionLayout({
   useEffect(() => {
     if (sheetRequest && globalThis.innerWidth < 768) snapTo(sheetRequest.state);
   }, [sheetRequest, snapTo]);
+
+  // Notify camera adapters at snap points. During a drag the map stays still.
+  useEffect(() => {
+    if (!onSheetHeightChange) return;
+    const measure = () => {
+      const visible = globalThis.innerWidth < 768 && !routePreview;
+      const top = getSnapPositions()[mobileSheetState];
+      onSheetHeightChange(visible ? globalThis.innerHeight - top : 0);
+    };
+    measure();
+    globalThis.addEventListener("resize", measure);
+    return () => globalThis.removeEventListener("resize", measure);
+  }, [mobileSheetState, routePreview, onSheetHeightChange]);
 
   useEffect(() => {
     const handleResize = () => {
