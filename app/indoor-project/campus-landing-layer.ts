@@ -6,6 +6,7 @@ import maplibregl, {
 } from "maplibre-gl";
 import {
   placeCaption,
+  placeWithLeader,
   projectStrokes,
   type MapPoint,
   type Stroke,
@@ -428,7 +429,20 @@ export function campusLandingLayer(
         pin.text.style.visibility = "hidden";
         if (!copy) continue;
         if (pin.text.textContent !== copy || !pin.width) {
-          pin.text.textContent = copy;
+          // Let short captions wrap without separating a measurement
+          // from its unit or a floor number from its label.
+          pin.text.replaceChildren();
+          for (const [index, part] of copy
+            .split(/(\d+(?:\.\d+)? m\b|Floor \d+)/g)
+            .entries()) {
+            if (index % 2 === 0) pin.text.append(part);
+            else {
+              const together = pin.text.ownerDocument.createElement("span");
+              together.style.whiteSpace = "nowrap";
+              together.textContent = part;
+              pin.text.append(together);
+            }
+          }
           delete pin.text.dataset.narrow;
           pin.width = pin.text.offsetWidth;
           pin.height = pin.text.offsetHeight;
@@ -459,7 +473,7 @@ export function campusLandingLayer(
           );
         let position = attempt(pin.width, pin.height);
         let narrow = false;
-        if ((!position || position.rank > 0) && pin.width > 82 && !open) {
+        if ((!position || position.rank > 0) && pin.width > 82) {
           if (!pin.narrow) {
             pin.text.dataset.narrow = "";
             pin.narrow = { w: pin.text.offsetWidth, h: pin.text.offsetHeight };
@@ -475,7 +489,40 @@ export function campusLandingLayer(
             narrow = true;
           }
         }
+
+        if (!position || position.rank >= 2) {
+          const led = (w: number, h: number) =>
+            placeWithLeader(x, y, w, h, width, height, blocked, projected);
+          const wide = led(pin.width, pin.height);
+          const clear = wide ?? (pin.narrow && led(pin.narrow.w, pin.narrow.h));
+          if (clear) {
+            position = clear;
+            narrow = !wide;
+          }
+        }
         pin.text.toggleAttribute("data-narrow", narrow);
+        const leader = position?.stem;
+        if (leader && position) {
+          blocked.push(leader);
+          const across = leader.right - leader.left;
+          const down = leader.bottom - leader.top;
+          const horizontal = across > down;
+          pin.text.dataset.stem = horizontal
+            ? position.dx > 0
+              ? "left"
+              : "right"
+            : position.dy > 0
+              ? "above"
+              : "below";
+          pin.text.style.setProperty(
+            "--leader-inset",
+            -(horizontal ? position.dy : position.dx) + "px",
+          );
+          pin.text.style.setProperty(
+            "--leader-length",
+            Math.max(across, down) + 1 + "px",
+          );
+        } else delete pin.text.dataset.stem;
         // For a crowded overview, retain the tappable icon and its full
         // accessible name. Never place an automatic label across a trip.
         if (

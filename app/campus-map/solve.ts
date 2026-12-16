@@ -266,6 +266,10 @@ export function makeCentralSolver(db: CentralData) {
           ".",
       );
     }
+    if (trip.campusViaUncertainLift)
+      warnings.add(
+        "Access from the main campus depends on a lift with an unconfirmed landing. Check lift service and the landing before travel.",
+      );
     if (trip.local)
       warnings.add("This trip stays in a disconnected section of the floor.");
     if (p.status === "Permission" || q.status === "Permission")

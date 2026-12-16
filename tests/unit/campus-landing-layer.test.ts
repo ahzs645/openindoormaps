@@ -37,6 +37,7 @@ import {
   projectStrokes,
   coversLine,
   placeCaption,
+  placeWithLeader,
   type Stroke,
   type ScreenStroke,
 } from "../../app/indoor-project/campus-caption-layout";
@@ -170,4 +171,85 @@ test("a horizontal ramp and steep stair through the same junction both stay clea
     assert(r && r.rank === 0);
     assert(branches.every((b) => !coversLine(r.box, b)));
   }
+});
+
+test("a narrow phone keeps the lower ramp caption between both switchback guides", () => {
+  // Relative projected screen points at the west approach of Building 08.
+  // The raised and lower runs share the map but have different projections.
+  const tilted = [
+    px(132, 272, 116, 225),
+    px(103, 228, 116, 225),
+    px(132, 272, -201, 331),
+    px(103, 228, -10, 237),
+  ];
+  const flat = [
+    px(140, 327, 120, 257),
+    px(109, 261, 120, 257),
+    px(140, 327, -190, 423),
+    px(109, 261, -10, 296),
+    px(1, 256, 147, 214),
+    px(217, 295, 195, 225),
+    px(141, 327, 394, 254),
+    px(179, 221, 195, 225),
+  ];
+  for (const [lines, x, y] of [
+    [tilted, 103, 228],
+    [flat, 109, 261],
+  ] as const) {
+    const keep = [{ left: x - 9, right: x + 9, top: y - 9, bottom: y + 9 }];
+    if (lines === flat)
+      keep.push(
+        { left: 138, right: 156, top: 205, bottom: 223 },
+        { left: 194, right: 212, top: 237, bottom: 255 },
+        { left: 24, right: 190, top: 182, bottom: 204 },
+      );
+    const first = placeCaption(x, y, 94, 29, 392, 457, keep, true, lines);
+    const best =
+      first?.rank === 0
+        ? first
+        : placeWithLeader(x, y, 94, 29, 392, 457, keep, lines);
+    assert(best && best.rank === 0);
+    assert(lines.every((s) => !coversLine(best.box, s)));
+    assert(best.box.left >= 0 && best.box.right <= 392);
+    if (lines === tilted) assert.equal(best.stem, undefined);
+    else {
+      const stem = best.stem;
+      assert(stem && lines.every((s) => !coversLine(stem, s)));
+      assert(stem.left < x && stem.right > x && stem.bottom - stem.top <= 26);
+      const closed = [...keep, { left: 0, right: 392, top: 0, bottom: 457 }];
+      assert.equal(
+        placeWithLeader(x, y, 94, 29, 392, 457, closed, lines),
+        undefined,
+      );
+      assert.equal(
+        placeWithLeader(x, y, 94, 29, 392, 457, keep, [
+          ...lines,
+          px(x, 0, x, 457, 3),
+          px(0, y, 392, y, 3),
+        ]),
+        undefined,
+      );
+    }
+  }
+});
+
+test("a side leader can clear a sloping outbound route and the map toolbar", () => {
+  const x = 196,
+    y = 190;
+  const path = [
+    px(x, y, 211, 238, 3),
+    px(x, y, 184, 175, 3),
+    px(184, 175, 253, 123, 3),
+    px(0, 225, 98, 217),
+    px(110, 217, 123, 260),
+  ];
+  const keep = [
+    { left: 187, right: 205, top: 181, bottom: 199 },
+    { left: 339, right: 388, top: 5, bottom: 206 },
+  ];
+  const free = placeWithLeader(x, y, 94, 42, 392, 457, keep, path);
+  assert(free && free.stem && free.rank === 0);
+  const stem = free.stem;
+  assert(path.every((s) => !coversLine(free.box, s) && !coversLine(stem, s)));
+  assert(free.box.right <= 339);
 });

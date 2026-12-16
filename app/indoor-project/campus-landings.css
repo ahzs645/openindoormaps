@@ -74,7 +74,8 @@
   pointer-events: auto;
 }
 .campus-landing-text[data-narrow] {
-  max-width: 110px;
+  max-width: 94px;
+  line-height: 1.15;
   white-space: normal;
   text-wrap: balance;
 }
@@ -200,4 +201,39 @@
   border-radius: 50%;
   background: #164b48;
   border: 1px solid white;
+}
+
+/* Where a pin is beside two parallel guides, give the expanded
+   details a wrapped alternative before moving them farther away. */
+.campus-landing[aria-expanded="true"] .campus-landing-text[data-narrow] {
+  max-width: 120px;
+  white-space: pre-line;
+}
+.campus-landing-text[data-stem]::before {
+  content: "";
+  position: absolute;
+  background-color: var(--landing);
+  pointer-events: none;
+}
+.campus-landing-text:is([data-stem="above"], [data-stem="below"])::before {
+  left: var(--leader-inset);
+  height: var(--leader-length);
+  width: 1px;
+}
+.campus-landing-text:is([data-stem="left"], [data-stem="right"])::before {
+  top: var(--leader-inset);
+  width: var(--leader-length);
+  height: 1px;
+}
+.campus-landing-text[data-stem="above"]::before {
+  bottom: 100%;
+}
+.campus-landing-text[data-stem="below"]::before {
+  top: 100%;
+}
+.campus-landing-text[data-stem="left"]::before {
+  right: 100%;
+}
+.campus-landing-text[data-stem="right"]::before {
+  left: 100%;
 }

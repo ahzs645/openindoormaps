@@ -16,6 +16,7 @@ export function createPlanner(data: CentralData): {
     sills: [number, number][];
     doors: number[];
     local: boolean;
+    campusViaUncertainLift?: boolean;
     access: string[];
     options: number[];
   } | null;

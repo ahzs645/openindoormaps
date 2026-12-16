@@ -46,7 +46,37 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
   if(entries && entries.offset!==V.length)throw Error('Entry check is for another version');
   const entryPoints=new Map((entries?.stops||[]).map(z=>[z.index,z]));
   const extension=entries?{v:V.concat(entries.v),e:E.concat(entries.e)}:null;
-  function permitEntry(o){return !!entries&&o.entry&&!o.staff&&(!o.mode||o.mode==='walk');}
+  // Only these five office doors have verified stops inside the staff hall.
+  // Add the live extension offset. Never infer a new stop by nearby coordinates.
+  const officeStops=new Map(),staffGates=new Map();
+  if(entries){
+    const checks=new Map([
+      ['rm-311-675e1942480f',[41,886407]], ['rm-311-3e9cfbca1111',[9,750062]],
+      ['rm-311-3e9fdbca1113',[12,748318]], ['rm-311-3ea3c3ca1117',[15,748378]],
+      ['rm-311-3ea6abca1119',[18,748572]]
+    ]);
+    for(const [i,z] of entryPoints){
+      const out=checks.get(P[i]?.key);
+      if(!out||!z.office||out[1]!==z.approach)continue;
+      const vertex=entries.offset+out[0];
+      if(entries.e.some(e=>e.office===i&&e.door===z.approach&&e.a===vertex))
+        officeStops.set(i,vertex);
+    }
+    entries.e.forEach((e,j)=>{if(e.gate!=null&&entries.gates.includes(e.gate))staffGates.set(e.gate,E.length+j)});
+  }
+  const conflict=o=>!!(o.office&&o.officeApproach);
+  function permitEntry(o){return !!entries&&o.entry&&!o.staff&&!conflict(o)&&(!o.mode||o.mode==='walk');}
+  function outside(i,o){return o.officeApproach===true&&o.entry===true&&!o.office&&permitEntry(o)&&officeStops.has(i);}
+  function openToStaffGate(vertex,o){
+    // Internal staff pairs need an available authorized entrance too, even
+    // when their shortest path never needs to cross the campus boundary.
+    return (o.gate?[o.gate]:entries.gates).some(gate=>{
+      const j=staffGates.get(gate);
+      if(j==null)return false;
+      const g=build({...o,gate}),e=g.es[j];
+      return g.adj[e.a].includes(j)&&g.comp[e.a]===g.comp[vertex];
+    });
+  }
   const closedDoor=(tag,o)=>tag!=null&&o.closed?.length&&
     (o.closed.includes(String(tag))||o.closed.includes(tag));
   function permitted(e,o){
@@ -104,11 +134,16 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
     cache.set(key,g);return g;
   }
   function stops(i,o={},stop){
-    if(i==null||!P[i])return [];
+    if(i==null||!P[i]||conflict(o))return [];
     if(o.staff)return S.stops.filter(r=>r.index===i && (stop==null||r.vertex===stop) && !closedDoor(r.door,o)).map(r=>r.vertex);
     if(permitEntry(o)&&entryPoints.has(i)){
       const z=entryPoints.get(i);
-      return (z.office&&!o.office)||closedDoor(z.approach,o)?[]:[z.vertex];
+      if(closedDoor(z.approach,o))return [];
+      if(z.office&&!o.office){
+        const vertex=officeStops.get(i);
+        return outside(i,o)&&openToStaffGate(vertex,o)?[vertex]:[];
+      }
+      return [z.vertex];
     }
     const p=P[i],ends=p[o.permission?'r':'d'];
     if(!o.closed?.length||!p.doors?.length)return ends;
@@ -213,7 +248,7 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
       }
     });
     return {...r,legs:parts,changes,sills:[...raised],options:[...tests],flags:[...flags],access:[...need],doors,
-      ...(r.js.some(j=>es[j].within)?{inside:o.within}:{}),staff:!!o.staff,local:o.staff||g.comp[r.vs[0]]!==g.root};
+      ...(r.js.some(j=>es[j].within)?{inside:o.within}:{}),staff:!!o.staff,local:!!o.staff||g.root<0||g.comp[r.vs[0]]!==g.root};
   }
   function journeyBase(i,k,o={}){
     if(i==null||k==null)return null;
@@ -223,12 +258,31 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
       const face=P[i]?.face,within=permission&&!o.staff&&face===P[k]?.face&&inside.has(face)?face:null;
       const flag={...o,permission,skipUncertain,within};const g=build(flag);
       const r=solve(stops(i,flag,o.startStaff),stops(k,flag,o.endStaff),g);
-      if(r)return describe(r,g,flag);
+      if(r){
+        const trip=describe(r,g,flag);
+        // Search first without restricted approaches or unconfirmed lifts.
+        // Use the selected profile (including all of its real closures) to
+        // decide whether the result is cut off from the campus. The short
+        // internal walk must not add a lift ride or a door to its directions.
+        if(trip.local&&!o.staff&&((skipUncertain&&!o.skipUncertain)||(o.permission&&!permission))){
+          const chosen={...flag,permission:!!o.permission,skipUncertain:!!o.skipUncertain,within:null};
+          const connects=graph=>graph.root>=0&&graph.comp[r.vs[0]]===graph.root;
+          if(connects(build(chosen))){
+            trip.local=false;
+            if(!chosen.skipUncertain&&!connects(build({...chosen,skipUncertain:true})))
+              trip.campusViaUncertainLift=true;
+            if(chosen.permission&&!connects(build({...chosen,permission:false})))
+              trip.campusViaPermission=true;
+          }
+        }
+        return trip;
+      }
       }
     }
     return null;
   }
   function journey(i,k,o={}){
+    if(conflict(o))return null;
     if(!permitEntry(o)||!entryPoints.has(i)&&!entryPoints.has(k))return journeyBase(i,k,{...o,entry:false});
     let best=null;
     const gates=o.gate?[o.gate]:entries.gates;
@@ -236,6 +290,12 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
       const q=journeyBase(i,k,{...o,gate});
       if(!q)continue;
       q.entry=true;
+      const outsideIDs=[...new Set([i,k].filter(n=>outside(n,o)))];
+      if(outsideIDs.length){
+        q.officeApproach=true;
+        q.outsideOffices=outsideIDs;
+        q.staffAuthorizationGate=gate;
+      }
       q.gate=q.js.map(j=>extension.e[j]?.gate).find(Boolean);
       q.checks=[...new Set(q.js.map(j=>extension.e[j]?.zone).filter(Boolean))];
       if(!best||q.m<best.m)best=q;
@@ -248,6 +308,6 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
     P.forEach((p,i)=>{if(stops(i,o).some(a=>g.root>=0&&g.comp[a]===g.root))list.push(i);});
     return list;
   }
-  return {journey,reach,build,permitted,stops,solve,entryPoints,id:n=>ids.get(n),indices:ids,aliases,matches};
+  return {journey,reach,build,permitted,stops,solve,entryPoints,officeStops,outside,id:n=>ids.get(n),indices:ids,aliases,matches};
 }
 export { createPlanner };

@@ -112,6 +112,7 @@ type Placement = {
   box: LabelBox;
   rank: number;
   hits: number;
+  stem?: LabelBox;
 };
 /** The landing itself stays fixed. Move only its caption, preserving the
  * route before the ordinary hall, and the hall before short door branches. */
@@ -153,6 +154,10 @@ export function placeCaption(
     ...[0, 0.25, 0.75, 1].flatMap((f) => [
       [-w * f, high],
       [-w * f, 12],
+      // Tilted views sometimes leave a strip just two pixels farther
+      // from the pin between two guide lines.
+      [-w * f, -14 - h],
+      [-w * f, 14],
     ]),
   ];
   let best: Placement | undefined;
@@ -190,4 +195,74 @@ export function placeCaption(
     if (rank === 0) break;
   }
   return best;
+}
+
+/** A short leader can reach an empty strip under a switchback.
+ * Try this only when neither nearby placement fits. A leader can never
+ * cross a different line, another label or a map control. */
+export function placeWithLeader(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  width: number,
+  height: number,
+  blocked: LabelBox[],
+  strokes: readonly ScreenStroke[],
+): Placement | undefined {
+  if (!(w > 0 && h > 0) || w + 6 > width) return;
+  const clear = (b: LabelBox) =>
+    b.left >= 0 &&
+    b.top >= 0 &&
+    b.right <= width &&
+    b.bottom <= height &&
+    !roofLabelCollides(b, blocked) &&
+    !strokes.some((s) => coversLine(b, s));
+  for (const gap of [16, 20, 24, 28, 32, 36]) {
+    for (const below of [true, false]) {
+      const sign = below ? 1 : -1;
+      const end = y + sign * gap;
+      const stem = {
+        left: x - 1,
+        right: x + 1,
+        top: below ? y + 10 : end,
+        bottom: below ? end : y - 10,
+      };
+      if (!clear(stem)) continue;
+      const dy = below ? gap : -gap - h;
+      for (const f of [0.5, 0.75, 0.25, 0.9, 0.1]) {
+        const dx = Math.max(3 - x, Math.min(-w * f, width - w - x - 3));
+        if (dx > -5 || dx + w < 5) continue;
+        const box = {
+          left: x + dx - 2,
+          top: y + dy - 2,
+          right: x + dx + w + 2,
+          bottom: y + dy + h + 2,
+        };
+        if (clear(box)) return { dx, dy, box, stem, rank: 0, hits: 0 };
+      }
+    }
+    for (const right of [true, false]) {
+      const end = x + (right ? gap : -gap);
+      const stem = {
+        top: y - 1,
+        bottom: y + 1,
+        left: right ? x + 10 : end,
+        right: right ? end : x - 10,
+      };
+      if (!clear(stem)) continue;
+      const dx = right ? gap : -w - gap;
+      for (const f of [0.5, 0.75, 0.25, 0.9, 0.1]) {
+        const dy = Math.max(3 - y, Math.min(-h * f, height - h - y - 3));
+        if (dy > -4 || dy + h < 4) continue;
+        const box = {
+          left: x + dx - 2,
+          top: y + dy - 2,
+          right: x + dx + w + 2,
+          bottom: y + dy + h + 2,
+        };
+        if (clear(box)) return { dx, dy, box, stem, rank: 0, hits: 0 };
+      }
+    }
+  }
 }
