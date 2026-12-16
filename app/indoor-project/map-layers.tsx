@@ -544,15 +544,18 @@ export function PreparedProjectMapLayers({
       ),
     [roomThree, prepared.stairCutAreas, physicalGround, review],
   );
-  const selectionOnlyKeys = [
-    ...new Set([
-      ...nativeStairKeys,
-      ...prepared.stairSurroundKeys,
-      ...layers.areas.features
-        .filter((f) => f.properties?.boundaryReviewRequired === true)
-        .map((f) => String(f.properties?.key)),
-    ]),
-  ];
+  const selectionOnlyKeys = useMemo(
+    () => [
+      ...new Set([
+        ...nativeStairKeys,
+        ...prepared.stairSurroundKeys,
+        ...layers.areas.features
+          .filter((f) => f.properties?.boundaryReviewRequired === true)
+          .map((f) => String(f.properties?.key)),
+      ]),
+    ],
+    [nativeStairKeys, prepared.stairSurroundKeys, layers.areas.features],
+  );
   const stairCutRooms = useMemo(
     () =>
       roomThree
@@ -2429,6 +2432,9 @@ export function PreparedProjectMapLayers({
     elevatedGuides,
     prepared.hallwayPaths,
     prepared.pathConnections,
+    prepared.selectionAreas,
+    selectionOnlyKeys,
+    basemapVisibility,
     overviewDrawing,
     geometryOpacity,
     keepOverview,

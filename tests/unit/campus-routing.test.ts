@@ -21,7 +21,6 @@ import {
 } from "../../app/campus-map/solve";
 import { relatedStop } from "../../app/indoor-project/campus-reference";
 import { readProjectRouteLink } from "../../app/indoor-project/route-link";
-import { progressivePlaceSearchMatches } from "../../app/pages/progressive-instruction-preview";
 import {
   campusHallways,
   campusNavigationData,
@@ -47,6 +46,7 @@ import type {
 import { geographicPoint } from "../../app/indoor-project/routing";
 import {
   progressiveInstructionPreview,
+  progressivePlaceSearchMatches,
   showRouteHeights,
 } from "../../app/pages/progressive-instruction-preview";
 
