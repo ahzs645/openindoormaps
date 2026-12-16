@@ -1403,10 +1403,16 @@ test("storage 04-443 and its internal service door stay separate in the public v
 });
 
 test("Conference wing trips distinguish a preferred walk from a closed lift", () => {
-  for (const [a, b] of [["06-308", "06-368"], ["06-368", "06-308"]]) {
+  for (const [a, b] of [
+    ["06-308", "06-368"],
+    ["06-368", "06-308"],
+  ]) {
     const active = trip(a, b);
     const stopped = trip(a, b, "walk", ["unbc-agora-conference-lift"]);
-    assert.match(active.warnings.join(" "), /lift with an unconfirmed landing/i);
+    assert.match(
+      active.warnings.join(" "),
+      /lift with an unconfirmed landing/i,
+    );
     assert.doesNotMatch(active.warnings.join(" "), /disconnected/i);
     assert.match(stopped.warnings.join(" "), /disconnected/i);
     assert.doesNotMatch(stopped.warnings.join(" "), /unconfirmed landing/i);
