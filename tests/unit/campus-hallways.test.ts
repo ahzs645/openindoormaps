@@ -368,9 +368,10 @@ test("a camera fallback uses only a unique Direct arrival on the original native
     (f) => f.properties?.connectorId === "1620957",
   );
   assert.notDeepEqual(upper, step?.geometry.coordinates);
-  assert.deepEqual(
-    campusStopPoint(data, { key: "rm-694-06d9c5812b9c", levelId: 694 }),
-    undefined, // 05-235 now has two independent native doors.
+  // 05-235 now has two independent native doors.
+  assert.ok(
+    campusStopPoint(data, { key: "rm-694-06d9c5812b9c", levelId: 694 }) ===
+      undefined,
   );
   for (const [key, levelId] of [
     [landing.key, 311], // Other landing of the same flight.
