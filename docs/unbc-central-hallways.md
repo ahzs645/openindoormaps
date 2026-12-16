@@ -8,6 +8,45 @@ Open **Directions**, select **07-179** and **08-S101**, and show the route. Walk
 
 Campus floors group nearby elevations for display. The route keeps the physical elevations, landings, and signed height changes. An open hall can have several names. A named area or a nearby door alone does not establish a passage. Follow local signs, access policies, and current lift information.
 
+## Open the same trip in 3D
+
+Use the local **UNBC · Central hallways** project in OpenIndoorMaps. The public `#/projects/campus` link opens the self-contained 2D atlas. The 3D workspace at `#/projects/indoor` needs the matching visitor data. Its project, progressive manifest and prepared assets are separate from this repository.
+
+1. In the indoor project, select **Central hallways** and **Walking**. Enter **08-155** (Agora) and **10-1060** (Corridor). Both endpoints are on the raised part of Floor 1.
+2. Choose **3D rooms** and **Fit route**. Wait for the room details to finish loading. You should see a single blue line between A and B, two turns, 30.1 m and no floor changes. The same trip in the atlas uses 21 edges and 22 points.
+3. Turn on **Show hallway paths** to inspect the surrounding network. Light blue lines can continue beyond A or B. Turn it off to isolate the dark blue route. The optional CAD comparison drawing does not determine the route.
+4. Choose **3D relative heights** to inspect detailed walls and windows at the same elevations. Use **2D floor map** to check the native plan. Verify access on site. The sample has unconfirmed public and step-free access.
+
+For an offline build, extract the matched `UNBC-OpenIndoorMaps` application and keep its original `app/data` directory and `serve.py` together. Build into a fresh directory next to the extracted copy. Use the locked dependencies and Node.js 24.
+
+```sh
+original=/path/to/UNBC-OpenIndoorMaps
+preview=$(mktemp -d)
+SITE_DEMOS=indoor PAGES_BASE_PATH=/ VITE_UNBC_CENTRAL_BUNDLE=1 VITE_UNBC_PROGRESSIVE=1 \
+  npm run build:pages -- --outDir "$preview/app"
+cp -R "$original/app/data" "$preview/app/"
+python3 "$original/serve.py" --root "$preview/app" --no-browser
+```
+
+With the server running on port 8618, [open the example trip](http://127.0.0.1:8618/#/projects/indoor?package=%2Fdata%2Funbc-full%2Fproject.json&manifest=%2Fdata%2Funbc%2Fmanifest.json&view=3d&central=walk&paths=0&from=rm-1487816-800e4ffde566&to=rm-1487816-1949cc41e164). An explicit hosted view works on the first load. A manual ZIP import still opens the main map and may take several minutes to validate.
+
+### How the wall and route layers work
+
+- [Map layers](../app/indoor-project/map-layers.tsx) use the same height reference for both native visitor 3D views. The physical route ribbon replaces the flat line and its halo. [Trip markers](../app/indoor-project/campus-landing-layer.ts) follow the endpoint elevations even when the hallway network is hidden.
+- [Room and wall display](../app/indoor-project/room-block-view.ts) uses prepared room solids and retains their original rings, holes and heights. Circulation, staff-only surfaces, unresolved outlines and assumed blocks receive no raised room cap. Name-based pastel colours help distinguish room uses and do not confer access. Small gaps preserve the space previously occupied by partitions.
+- [Source level ownership](../app/indoor-project/native-wall-level-owner.ts) resolves known native elements. The display also groups identical ordered polygon rings of the same kind, including repeated repair pieces with unrelated IDs. It favours the level with the most nearby slab support, breaking ties toward the higher cut. Different shapes that share an ID survive this pass.
+- **Joined exterior.** The simplified view traces the original slab perimeters at their own elevations. A bounded grid samples all visible slabs together at about 20 cm or coarser on large sites. A segment must have exterior air on one side and matching slab support on the other. The resulting 19 cm wide strip follows the edge past hidden columns and glazing. The renderer leaves openings around mapped doors, including closed doors. Enclosed stairwells and internal seams remain open. Narrow returns and door recesses can be approximate. Use the detailed view to inspect them.
+- **Lower rooms.** A single named source face with a lower slab, a known higher record level, an explicit boundary and no prepared room block can show the drop. Multi-face, restricted and circulation areas are excluded. The cap stays on the surveyed lower surface. Its sides stop at the entry plane. The label moves to the centre only if that point falls inside the room. On Floor 1 the rule identifies 08-164 and 08-166. Both lecture theatre floors are 2 m below the hall. These are display cutaways. The outlines still require source review. No seating tiers or navigation inside the theatres are inferred. Directions finish on the corridor side.
+- The [central planner](../app/campus-map/solve.ts), hallway graph, door access rules, source measurements and exports are independent of these display choices. For display checks run `node --import tsx --test tests/unit/{room-block-view,native-wall-level-owner,precision-surface-layer,campus-landing-layer}.test.ts` in Bash. Repeat the trip at phone and desktop sizes and switch the path guides on and off.
+
+### Replay the geometry checks on another visitor
+
+Run the [3D audit](../scripts/indoor/audit-visitor-3d.mjs) on the extracted progressive data directory. It reads the manifest, checks stored assets and replays every available scope through the renderer’s geometry functions. It reports repeated identical cuts, room blocks, exterior segments and measured drops. It fails on repeated native cuts across levels, a facade detached from its level, or conflicting raised and recessed geometry. This automated check complements visual inspection. It cannot establish the accuracy of every room or opening.
+
+```sh
+node --import tsx scripts/indoor/audit-visitor-3d.mjs "$preview/app/data/unbc" > "$preview/3d-report.json"
+```
+
 ## Reproduce the browser checks
 
 Use Node.js 24 and the locked dependencies. Run from the repository root.

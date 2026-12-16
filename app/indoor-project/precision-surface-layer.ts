@@ -22,6 +22,7 @@ import {
 type SurfaceKind = "floor" | "room";
 type SurfaceProperties = {
   nativeFloor?: boolean;
+  recessTop?: number;
   circulation?: boolean;
   access?: string;
   key?: string;
@@ -263,7 +264,19 @@ export function precisionSurfaceMesh(
       chunks.push(positions);
       vertices += positions.length / 3;
     }
-    if (options.kind === "room" && top > base && vertices > start) {
+    // Theatres keep their cap on the measured lower slab. The reveal
+    // stops flush with the entrance and only follows the true outer cut.
+    const recess =
+      options.kind === "floor" &&
+      options.relativeHeights &&
+      Number.isFinite(p.recessTop);
+    const sideBase = recess ? top : base,
+      sideTop = recess ? p.recessTop : top;
+    if (
+      (options.kind === "room" || recess) &&
+      sideTop > sideBase &&
+      vertices > start
+    ) {
       const perimeter = options.perimeters?.features[featureIndex],
         boundaryProperties = perimeter?.properties,
         matches =
@@ -277,7 +290,11 @@ export function precisionSurfaceMesh(
         // The existing perimeter transport carries this surface's own true
         // boundary AFTER visibility cuts. Numeric contained paint pieces can
         // have tiny internal partitions; those are never physical side walls.
-        sideRings = matches ? perimeter.geometry.coordinates : parts.flat(),
+        sideRings = matches
+          ? perimeter.geometry.coordinates
+          : recess
+            ? []
+            : parts.flat(),
         sideSamples = matches ? surfaceEdgeSamples([sideRings]) : samples;
       for (const originalRing of sideRings) {
         const ring = originalRing.slice();
@@ -299,7 +316,7 @@ export function precisionSurfaceMesh(
             [b, true],
             [a, true],
           ] as const) {
-            sideValues.push(q.x, q.y, upper ? top : base);
+            sideValues.push(q.x, q.y, upper ? sideTop : sideBase);
             sideTopVertices.push(Number(upper));
           }
         }
@@ -313,6 +330,7 @@ export function precisionSurfaceMesh(
         top,
         properties: {
           nativeFloor: p.nativeFloor,
+          ...(recess ? { recessTop: sideTop } : {}),
           circulation: p.circulation,
           access: p.access,
           key: p.key,
@@ -322,6 +340,8 @@ export function precisionSurfaceMesh(
     if (sideTopVertices.length > sideStart)
       sideRanges.push({
         ...ranges.at(-1)!,
+        base: sideBase,
+        top: sideTop,
         start: sideStart,
         count: sideTopVertices.length - sideStart,
       });
@@ -357,7 +377,18 @@ export function precisionSurfaceColor(
   selected: string,
   progress: number,
   quietRoomColors = false,
+  blocksOnly = false,
 ) {
+  if (p.recessTop !== undefined && p.key !== selected)
+    return new THREE.Color("#ffd28c");
+  if (
+    blocksOnly &&
+    kind === "floor" &&
+    p.access !== "staff" &&
+    p.key !== selected
+  ) {
+    return new THREE.Color(p.circulation ? "#ffffff" : "#f7f7f5");
+  }
   const overview =
     p.nativeFloor === true
       ? "#faf9f5"
@@ -398,6 +429,7 @@ export function precisionSurfaceLayer(
     selected?: string;
     opacity?: number;
     quietRoomColors?: boolean;
+    blocksOnly?: boolean;
   },
 ): CustomLayerInterface & {
   readonly unionStatus: string;
@@ -475,7 +507,9 @@ export function precisionSurfaceLayer(
   sideMesh.frustumCulled = false;
   scene.add(mesh);
   if (built.sides.vertices > 0) scene.add(sideMesh);
-  scene.add(new THREE.AmbientLight(0xff_ff_ff, 0.7));
+  scene.add(
+    new THREE.AmbientLight(0xff_ff_ff, options.blocksOnly ? 1.65 : 0.7),
+  );
   const light = new THREE.DirectionalLight(0xff_ff_ff, 0.3);
   light.position.set(-3, -4, 6);
   scene.add(light);
@@ -599,6 +633,7 @@ export function precisionSurfaceLayer(
             options.selected ?? "",
             progress,
             options.quietRoomColors,
+            options.blocksOnly,
           );
           const z = range.base + (range.top - range.base) * progress;
           for (let i = range.start; i < range.start + range.count; i++) {
@@ -618,6 +653,7 @@ export function precisionSurfaceLayer(
               options.selected ?? "",
               progress,
               options.quietRoomColors,
+              options.blocksOnly,
             ),
             z = range.base + (range.top - range.base) * progress;
           for (let i = range.start; i < range.start + range.count; i++) {
@@ -653,6 +689,7 @@ export function precisionSurfaceLayer(
         // physical triangles winning individual MSAA samples while retaining
         // opaque floor depth for descending geometry and genuine apertures.
         // Ascending source bases preserve raised slabs in relative mode.
+        sideMesh.visible = false;
         for (const pass of floorPasses) {
           for (const material of materials) material.visible = false;
           const index =
@@ -663,6 +700,12 @@ export function precisionSurfaceLayer(
           material.depthWrite = pass.depthWrite;
           material.colorWrite = pass.colorWrite;
           renderer.render(scene, camera);
+        }
+        if (built.sides.vertices > 0) {
+          mesh.visible = false;
+          sideMesh.visible = true;
+          renderer.render(scene, camera);
+          mesh.visible = true;
         }
         for (const material of materials) {
           material.visible = true;

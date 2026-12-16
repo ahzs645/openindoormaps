@@ -1,0 +1,390 @@
+import pointInPolygon from "@turf/boolean-point-in-polygon";
+import type {
+  FeatureCollection,
+  MultiPolygon,
+  MultiLineString,
+  Polygon,
+  Position,
+} from "geojson";
+import type { IndoorRecord } from "./contract";
+import { EXPOSED_WALL_HEIGHT_METRES } from "./display-geometry";
+
+type Shapes = FeatureCollection<MultiPolygon>;
+
+// Use only prepared, closed volumes. A floor face, pin or door on its own
+// cannot turn an open area into a room. Keep original rings and height cuts.
+export function closedRoomBlocks(
+  rooms: Shapes,
+  records: readonly Pick<IndoorRecord, "key" | "name">[],
+): Shapes {
+  const names = new Map(records.map((r) => [r.key, r.name]));
+  return {
+    ...rooms,
+    features: rooms.features.flatMap((feature) => {
+      const p = feature.properties;
+      if (
+        !p ||
+        p.circulation ||
+        p.restricted ||
+        p.access === "staff" ||
+        p.boundaryReviewRequired ||
+        p.displayOnly ||
+        p.boundarySource === "prepared-native-fixture" ||
+        !(p.height > (p.base ?? 0))
+      )
+        return [];
+      const name = names.get(p.key) ?? "";
+      let color = p.color;
+      if (
+        !color ||
+        ["#f5f5f4", "#e9edef", "#eee7d5", "#b8d5a5"].includes(color)
+      ) {
+        if (/class|lecture|seminar|theatre/i.test(name)) color = "#ffce7c";
+        else if (/laboratory|\blab\b|research/i.test(name)) color = "#bba9e6";
+        else if (/library|study|reading/i.test(name)) color = "#a1d9bf";
+        else if (/meeting|conference|lounge/i.test(name)) color = "#ffdb95";
+        else if (/office|admin/i.test(name)) color = "#c9b9ed";
+        else color = "#f1f2f4";
+      }
+      return [{ ...feature, properties: { ...p, color } }];
+    }),
+  };
+}
+
+// When a named room has one source floor below its entry level, expose
+// the drop without certifying a closed volume or inventing stairs or tiers.
+// Original identities, navigation endpoints and elevations stay untouched.
+export function recessedAreas(
+  areas: FeatureCollection<Polygon | MultiPolygon>,
+  records: readonly Pick<IndoorRecord, "key" | "levelId">[],
+  data: {
+    nativeLevels: readonly { id: number; elevationFeet: number }[];
+    alignment: { verticalMetresPerFoot: number };
+  },
+  blocks: Shapes,
+) {
+  const levelZ = new Map(data.nativeLevels.map((l) => [l.id, l.elevationFeet]));
+  const entries = new Map(records.map((r) => [r.key, levelZ.get(r.levelId)]));
+  const exclude = new Set(blocks.features.map((f) => f.properties?.key));
+  const seen = new Set<string>();
+  for (const { properties: p } of areas.features) {
+    if (!p?.key) continue;
+    if (seen.has(p.key)) exclude.add(p.key);
+    seen.add(p.key);
+  }
+  const drops = new Map<string, { metres: number; centre?: number[] }>();
+  const features = areas.features.map((f) => {
+    const p = f.properties;
+    if (
+      !p?.nativePhysical ||
+      p.boundarySource !== "source-native-face" ||
+      p.placeCount !== 1 ||
+      exclude.has(p.key) ||
+      p.circulation ||
+      p.restricted ||
+      p.access === "staff" ||
+      !p.nativeBoundaryPartsFeet?.length ||
+      !Number.isFinite(p.base) ||
+      !Number.isFinite(p.elevationFeet)
+    )
+      return f;
+    const entry = entries.get(p.key);
+    if (entry === undefined) return f;
+    const metres =
+      (entry - p.elevationFeet) * data.alignment.verticalMetresPerFoot;
+    if (!(metres > 0.05)) return f;
+    // The saved plan label may be on the high door edge. Centre the
+    // billboard only when the midpoint lies inside the rendered area.
+    const points =
+      f.geometry.type === "Polygon"
+        ? f.geometry.coordinates[0]
+        : f.geometry.coordinates.flatMap((part) => part[0]);
+    let left = Infinity,
+      bottom = Infinity,
+      right = -Infinity,
+      top = -Infinity;
+    for (const [x, y] of points) {
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      bottom = Math.min(bottom, y);
+      top = Math.max(top, y);
+    }
+    const centre = [(left + right) / 2, (bottom + top) / 2];
+    drops.set(p.key, {
+      metres,
+      centre: pointInPolygon(centre, f) ? centre : undefined,
+    });
+    return { ...f, properties: { ...p, recessTop: p.base + metres } };
+  });
+  return { areas: drops.size > 0 ? { ...areas, features } : areas, drops };
+}
+
+// Rasterize the *union* of native slab cuts, never the outlines of the
+// individual rooms. Keep the supporting level of each occupied cell for
+// resolving coincident sections. No grid vertices enter the rendered mesh.
+function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
+  const slabs = floor.features.filter((f) => f.properties?.nativeFloor);
+  const levels = new Map<number, number>();
+  const rings = slabs.flatMap(({ properties, geometry }) => {
+    const id = properties?.levelId;
+    if (!levels.has(id)) levels.set(id, levels.size + 2);
+    const parts =
+      geometry.type === "Polygon"
+        ? [geometry.coordinates]
+        : geometry.coordinates;
+    // Inner holes such as stairwells do not form exterior walls.
+    return parts
+      .filter((part) => part[0]?.length >= 3)
+      .map((part) => ({ ring: part[0], level: levels.get(id)! }));
+  });
+  if (rings.length === 0) return;
+  let west = Infinity,
+    south = Infinity,
+    east = -Infinity,
+    north = -Infinity;
+  for (const { ring } of rings)
+    for (const [lng, lat] of ring) {
+      west = Math.min(west, lng);
+      south = Math.min(south, lat);
+      east = Math.max(east, lng);
+      north = Math.max(north, lat);
+    }
+  const dy = 111_320,
+    dx = dy * Math.cos(((north + south) * Math.PI) / 360);
+  const spanX = (east - west) * dx,
+    spanY = (north - south) * dy;
+  if (!(spanX > 0 && spanY > 0)) return;
+  // About 20 cm per cell, with a hard bound for unusually large maps.
+  const cell = Math.max(0.2, spanX / 2048, spanY / 2048);
+  const width = Math.ceil(spanX / cell) + 12,
+    height = Math.ceil(spanY / cell) + 12;
+  const x = (p: Position) => ((p[0] - west) * dx) / cell + 6;
+  const y = (p: Position) => ((p[1] - south) * dy) / cell + 6;
+  const mask = new Uint16Array(width * height);
+  // Fill each slab separately to union overlaps. Ignore interior cutouts
+  // such as lift shafts and stairwells when identifying the exterior.
+  for (const { ring, level } of rings) {
+    const rows = new Map<number, number[]>();
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i],
+        b = ring[(i + 1) % ring.length];
+      const ay = y(a),
+        by = y(b),
+        ax = x(a),
+        bx = x(b);
+      for (
+        let row = Math.ceil(Math.min(ay, by));
+        row < Math.max(ay, by);
+        row++
+      ) {
+        const crossings = rows.get(row) ?? [];
+        crossings.push(ax + ((bx - ax) * (row - ay)) / (by - ay));
+        rows.set(row, crossings);
+      }
+    }
+    for (const [row, crossings] of rows) {
+      crossings.sort((a, b) => a - b);
+      for (let i = 1; i < crossings.length; i += 2)
+        mask.fill(
+          level,
+          row * width + Math.ceil(crossings[i - 1]),
+          row * width + Math.ceil(crossings[i]),
+        );
+    }
+  }
+  // Connected exterior only. A gap between two closed rooms is interior.
+  const queue = new Uint32Array(mask.length);
+  let head = 0,
+    tail = 0;
+  const visit = (i: number) => {
+    if (mask[i] === 0) {
+      mask[i] = 1;
+      queue[tail++] = i;
+    }
+  };
+  visit(0);
+  while (head < tail) {
+    const i = queue[head++];
+    if (i % width) visit(i - 1);
+    if (i % width !== width - 1) visit(i + 1);
+    if (i >= width) visit(i - width);
+    if (i + width < mask.length) visit(i + width);
+  }
+  const radius = Math.max(1, Math.round(0.6 / cell));
+  function sample(ring: Position[], levelId: number) {
+    let longest = 0,
+      cx = 0,
+      cy = 0;
+    for (let i = 1; i < ring.length; i++) {
+      const ax = x(ring[i - 1]),
+        ay = y(ring[i - 1]),
+        bx = x(ring[i]),
+        by = y(ring[i]);
+      const length = (bx - ax) ** 2 + (by - ay) ** 2;
+      if (length > longest) {
+        longest = length;
+        cx = Math.round((ax + bx) / 2);
+        cy = Math.round((ay + by) / 2);
+      }
+    }
+    if (
+      cx < radius ||
+      cx >= width - radius ||
+      cy < radius ||
+      cy >= height - radius
+    )
+      return 0;
+    const i = cy * width + cx,
+      level = levels.get(levelId);
+    let support = 0;
+    for (const step of [1, width, width + 1, width - 1]) {
+      const a = mask[i - radius * step],
+        b = mask[i + radius * step];
+      if (a === level) support++;
+      if (b === level) support++;
+    }
+    return support;
+  }
+  // Trace native slab outlines at their own elevation. A single low fascia
+  // takes the place of frame, column and glazing sections. Cut the run at
+  // real door footprints, including blocked doors, irrespective of access.
+  function facade(
+    lines: FeatureCollection<MultiLineString>,
+    doors: FeatureCollection<Polygon>,
+  ) {
+    const openings = new Uint8Array(mask.length);
+    for (const f of doors.features) {
+      const pts = f.geometry.coordinates[0];
+      if (!pts?.length) continue;
+      const xs = pts.map(x),
+        ys = pts.map(y);
+      const left = Math.max(0, Math.floor(Math.min(...xs)) - 1),
+        right = Math.min(width, Math.ceil(Math.max(...xs)) + 2);
+      if (left >= right) continue;
+      for (
+        let r = Math.max(0, Math.floor(Math.min(...ys)) - 1);
+        r <= Math.min(height - 1, Math.ceil(Math.max(...ys)) + 1);
+        r++
+      )
+        openings.fill(1, r * width + left, r * width + right);
+    }
+    const features: Shapes["features"] = [];
+    for (const f of lines.features) {
+      const p = f.properties;
+      if (!p?.nativeFloor || !Number.isFinite(p.base)) continue;
+      const coordinates: MultiPolygon["coordinates"] = [];
+      for (const ring of f.geometry.coordinates) {
+        for (let j = 1; j < ring.length; j++) {
+          const a = ring[j - 1],
+            b = ring[j];
+          const vx = (b[0] - a[0]) * dx,
+            vy = (b[1] - a[1]) * dy;
+          const length = Math.hypot(vx, vy);
+          if (length < 0.035) continue;
+          const steps = Math.ceil(length / cell);
+          const point = (along: number, across: number): Position => [
+            a[0] + (along * vx - across * vy) / length / dx,
+            a[1] + (along * vy + across * vx) / length / dy,
+          ];
+          let start = -1;
+          for (let k = 0; k <= steps; k++) {
+            const centre = point(((k + 0.5) * length) / steps, 0);
+            const i = Math.round(y(centre)) * width + Math.round(x(centre));
+            const inside = point(((k + 0.5) * length) / steps, cell);
+            const outside = point(((k + 0.5) * length) / steps, -cell);
+            const l =
+              mask[Math.round(y(inside)) * width + Math.round(x(inside))];
+            const r =
+              mask[Math.round(y(outside)) * width + Math.round(x(outside))];
+            const level = levels.get(p.levelId);
+            if (
+              k < steps &&
+              !openings[i] &&
+              ((l === 1 && r === level) || (r === 1 && l === level))
+            ) {
+              if (start < 0) start = k;
+            } else if (start >= 0) {
+              const half = 0.095;
+              const from = (start * length) / steps - half,
+                to = (k * length) / steps + half;
+              const corner = point(from, -half);
+              coordinates.push([
+                [
+                  corner,
+                  point(to, -half),
+                  point(to, half),
+                  point(from, half),
+                  corner,
+                ],
+              ]);
+              start = -1;
+            }
+          }
+        }
+      }
+      if (coordinates.length > 0)
+        features.push({
+          type: "Feature",
+          geometry: { type: "MultiPolygon", coordinates },
+          properties: {
+            levelId: p.levelId,
+            kind: "wall",
+            base: p.base,
+            height: p.base + EXPOSED_WALL_HEIGHT_METRES,
+          },
+        });
+    }
+    return { type: "FeatureCollection" as const, features };
+  }
+  return { sample, facade };
+}
+
+// Stable wall geometry already separates disjoint bodies into individual
+// features. Some prepared repairs reuse IDs for unrelated shapes, and some
+// identical section cuts have different IDs. Compare the actual polygons,
+// including holes, and prefer the cut touching the most slab on its level.
+export function visitorWallViews(
+  walls: Shapes,
+  floor: FeatureCollection<MultiPolygon | Polygon>,
+  outline: {
+    lines: FeatureCollection<MultiLineString>;
+    doors: FeatureCollection<Polygon>;
+  },
+) {
+  const empty: Shapes = { type: "FeatureCollection", features: [] };
+  const grid = walls.features.length > 0 && floorMask(floor);
+  if (!grid) return { detailed: walls, exterior: empty };
+  const owners = new Map<
+    string,
+    { feature: Shapes["features"][number]; support: number }
+  >();
+  const hidden = new Set<Shapes["features"][number]>();
+  for (const f of walls.features) {
+    const p = f.properties;
+    if (
+      !p?.nativePhysical ||
+      !Number.isFinite(p.levelId) ||
+      !f.geometry.coordinates[0]?.[0]
+    )
+      continue;
+    const support = grid.sample(f.geometry.coordinates[0][0], p.levelId);
+    const key = p.kind + JSON.stringify(f.geometry.coordinates);
+    const prev = owners.get(key);
+    if (
+      !prev ||
+      support > prev.support ||
+      (support === prev.support && p.base > prev.feature.properties?.base)
+    ) {
+      if (prev) hidden.add(prev.feature);
+      owners.set(key, { feature: f, support });
+    } else hidden.add(f);
+  }
+  const detailed =
+    hidden.size > 0
+      ? { ...walls, features: walls.features.filter((f) => !hidden.has(f)) }
+      : walls;
+  return {
+    detailed,
+    exterior: grid.facade(outline.lines, outline.doors),
+  };
+}

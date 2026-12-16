@@ -853,6 +853,10 @@ export default function IndoorProjectPage() {
         if (!current()) return;
         setHostedStairPreferences(hosted.viewerPreferences);
         accept(loaded, hosted.fileName, hosted.cached);
+        // A hosted link explicitly selects its own presentation even on
+        // the first visit. A manually imported ZIP still opens the main map.
+        if (hostedParams.get("view") === "3d") setView("3d");
+        if (hostedParams.get("view") === "relative") setView("relative");
         if (opened.receipt)
           setPublishedSource({ data: loaded.dataset, receipt: opened.receipt });
         setImportProgress(null);
@@ -3289,6 +3293,11 @@ export default function IndoorProjectPage() {
                   )}
                 <button
                   aria-pressed={view === "3d"}
+                  title={
+                    data.nativeIndoorEnvelopes && !review
+                      ? "Show raised rooms, open hallways and exterior walls at their floor heights"
+                      : undefined
+                  }
                   onClick={() => changeView("3d")}
                 >
                   3D rooms

@@ -136,7 +136,7 @@ export function landingCue(
  * walking ribbon. Ground-level symbols can disappear under elevated slabs. */
 export function campusLandingLayer(
   id: string,
-  guides: CampusOverlay,
+  guides: CampusOverlay | undefined,
   data: IndoorDataset,
   datumFeet?: number,
   route?: ProjectRoute | null,
@@ -205,7 +205,7 @@ export function campusLandingLayer(
           if (a && b) strokes.push({ a, b, priority });
         }
       }
-      for (const path of guides.hallwayPaths.features) {
+      for (const path of guides?.hallwayPaths.features ?? []) {
         const props = path.properties;
         if (!props) continue;
         const z = levels.get(props.levelId);
@@ -261,7 +261,7 @@ export function campusLandingLayer(
           z,
         });
       }
-      for (const f of guides.pathConnections.features) {
+      for (const f of guides?.pathConnections.features ?? []) {
         if (f.geometry.type !== "Point" || !f.properties) continue;
         const cue = landingCue(
           journey,

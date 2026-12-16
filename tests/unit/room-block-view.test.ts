@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type {
+  Feature,
+  FeatureCollection,
+  MultiPolygon,
+  MultiLineString,
+  Polygon,
+} from "geojson";
+import {
+  closedRoomBlocks,
+  recessedAreas,
+  visitorWallViews,
+} from "../../app/indoor-project/room-block-view";
+import {
+  precisionSurfaceColor,
+  precisionSurfaceMesh,
+} from "../../app/indoor-project/precision-surface-layer";
+
+const ring = (left: number, bottom: number, right: number, top: number) =>
+  [
+    [left, bottom],
+    [left, top],
+    [right, top],
+    [right, bottom],
+    [left, bottom],
+  ].map(([x, y]) => [x / 111_320, y / 111_320]);
+
+function shape(
+  properties: Record<string, unknown>,
+  ...rings: number[][][]
+): Feature<MultiPolygon> {
+  return {
+    type: "Feature",
+    properties,
+    geometry: { type: "MultiPolygon", coordinates: [rings] },
+  };
+}
+const collection = (
+  ...features: Feature<MultiPolygon>[]
+): FeatureCollection<MultiPolygon> => ({ type: "FeatureCollection", features });
+const wall = (x: number, levelId: number, id: number, kind = "wall") =>
+  shape(
+    {
+      levelId,
+      base: levelId,
+      height: levelId + 0.61,
+      kind,
+      nativePhysical: true,
+      nativeElementId: id,
+    },
+    ring(x, 2, x + 0.2, 7),
+  );
+
+const slab = (a: number, b: number, c: number, d: number, levelId = 1) =>
+  shape({ levelId, base: levelId, nativeFloor: true }, ring(a, b, c, d));
+function views(
+  walls: FeatureCollection<MultiPolygon>,
+  floor: FeatureCollection<MultiPolygon>,
+  doors?: FeatureCollection<Polygon>,
+) {
+  const lines: FeatureCollection<MultiLineString> = {
+    type: "FeatureCollection",
+    features: floor.features.map((f) => ({
+      ...f,
+      geometry: {
+        type: "MultiLineString",
+        coordinates: f.geometry.coordinates.flat(),
+      },
+    })),
+  };
+  return visitorWallViews(walls, floor, {
+    lines,
+    doors: doors ?? { type: "FeatureCollection", features: [] },
+  });
+}
+
+test("a joined facade skips split-level seams and enclosed stairwells", () => {
+  const west = slab(0, 0, 10, 10),
+    east = slab(10, 0, 20, 10, 2);
+  west.geometry.coordinates[0].push(ring(3, 1, 6, 8));
+  const walls = collection(
+    wall(0, 1, 1),
+    wall(10, 2, 2),
+    wall(19.7, 2, 5, "column"),
+    wall(29, 1, 6),
+  );
+  const result = views(walls, collection(east, west));
+  assert.equal(result.detailed, walls);
+  assert.deepEqual(
+    result.exterior.features.map((f) => [
+      f.properties?.base,
+      f.geometry.coordinates.length,
+    ]),
+    [
+      [2, 3],
+      [1, 3],
+    ],
+  );
+});
+
+test("a hidden column leaves a continuous facade but an actual door cuts it", () => {
+  const floor = collection(slab(0, 0, 10, 10));
+  const walls = collection(wall(0, 1, 1), wall(0, 1, 2, "column"));
+  const door: Feature<Polygon> = {
+    type: "Feature",
+    properties: { state: "closed" },
+    geometry: { type: "Polygon", coordinates: [ring(-0.2, 4, 0.2, 6)] },
+  };
+  const whole = views(walls, floor).exterior.features[0];
+  assert.equal(whole.geometry.coordinates.length, 4);
+  const cut = views(walls, floor, {
+    type: "FeatureCollection",
+    features: [door],
+  }).exterior.features[0];
+  assert.equal(cut.geometry.coordinates.length, 5);
+  for (const [edge] of cut.geometry.coordinates) {
+    const xs = edge.map(([x]) => x * 111_320),
+      ys = edge.map(([, y]) => y * 111_320);
+    assert.ok(
+      Math.min(...xs) > 0.2 || Math.max(...ys) < 4 || Math.min(...ys) > 6,
+    );
+  }
+});
+
+test("identical cuts with unrelated IDs use the supporting slab and different shapes with a reused ID survive", () => {
+  const floor = collection(slab(0, 0, 10, 10, 2));
+  const supported = wall(0, 2, -1),
+    other = wall(9.8, 2, -1),
+    duplicate = wall(0, 3, 44),
+    below = wall(0, 1, -21);
+  const walls = collection(below, other, supported, duplicate),
+    before = structuredClone(walls);
+  assert.deepEqual(views(walls, floor).detailed.features, [other, supported]);
+  assert.deepEqual(walls, before);
+  assert.deepEqual(
+    views(collection(duplicate, supported), floor).detailed.features,
+    [supported],
+  );
+  assert.equal(views(walls, collection()).detailed, walls);
+  assert.equal(views(walls, collection()).exterior.features.length, 0);
+});
+
+test("an unnamed sunken area gets one measured reveal and no extra cap or partition", () => {
+  const lower = shape(
+    {
+      key: "r",
+      nativePhysical: true,
+      placeCount: 1,
+      boundarySource: "source-native-face",
+      nativeBoundaryPartsFeet: [[]],
+      levelId: 4,
+      base: 0,
+      elevationFeet: -2,
+      floorTop: 0.025,
+    },
+    ring(0, 0, 8, 8),
+  );
+  const records = [{ key: "r", levelId: 7 }];
+  const data = {
+    nativeLevels: [{ id: 7, elevationFeet: 4 }],
+    alignment: { verticalMetresPerFoot: 0.3048 },
+  };
+  const surfaces = collection(lower);
+  const prepared = recessedAreas(surfaces, records, data, collection());
+  assert.equal(prepared.drops.get("r")?.metres, 6 * 0.3048);
+  assert.deepEqual(prepared.drops.get("r")?.centre, [4 / 111_320, 4 / 111_320]);
+  const perimeters: FeatureCollection<MultiLineString> = {
+    type: "FeatureCollection",
+    features: [
+      {
+        ...lower,
+        geometry: {
+          type: "MultiLineString",
+          coordinates: lower.geometry.coordinates[0],
+        },
+      },
+    ],
+  };
+  const m = precisionSurfaceMesh(prepared.areas, [0, 0], {
+    kind: "floor",
+    relativeHeights: true,
+    perimeters,
+  });
+  assert.equal(m.ranges[0].top, 0.025);
+  assert.equal(m.sides.ranges[0].base, 0.025);
+  assert.equal(m.sides.ranges[0].top, 6 * 0.3048);
+  assert.equal(m.sides.vertices, 24);
+  assert.equal(lower.properties?.recessTop, undefined);
+  assert.equal(
+    recessedAreas(surfaces, records, data, collection(lower)).areas,
+    surfaces,
+  );
+  assert.equal(recessedAreas(surfaces, [], data, collection()).areas, surfaces);
+  assert.equal(
+    recessedAreas(collection(lower, lower), records, data, collection()).drops
+      .size,
+    0,
+  );
+});
+
+test("only prepared closed room blocks rise, retaining holes, native height and custom colours", () => {
+  const block = (properties: Record<string, unknown>) =>
+    shape(
+      { base: 2, height: 2.61, key: "a", color: "#eee7d5", ...properties },
+      ring(1, 1, 9, 9),
+      ring(3, 3, 4, 4),
+    );
+  const lab = block({}),
+    custom = block({ color: "#559911", key: "b" });
+  const rooms = collection(
+    lab,
+    custom,
+    block({ circulation: true }),
+    block({ access: "staff" }),
+    block({ restricted: true }),
+    block({ displayOnly: true }),
+    block({ boundaryReviewRequired: true }),
+    block({ boundarySource: "prepared-native-fixture" }),
+    block({ height: 2 }),
+  );
+  const blocks = closedRoomBlocks(rooms, [
+    { key: "a", name: "Teaching laboratory" },
+  ]);
+  assert.equal(blocks.features.length, 2);
+  assert.equal(blocks.features[0].geometry, lab.geometry);
+  assert.equal(blocks.features[0].properties?.color, "#bba9e6");
+  assert.equal(blocks.features[1].properties?.color, "#559911");
+  assert.equal(lab.properties?.color, "#eee7d5");
+  const mesh = precisionSurfaceMesh(blocks, [0, 0], {
+    kind: "room",
+    relativeHeights: true,
+  });
+  assert.equal(mesh.ranges[0].base, 2);
+  assert.equal(mesh.ranges[0].top, 2.61);
+  assert.ok(mesh.sides.vertices > 0);
+});
+
+test("bright simplified paths keep access and selection paint independent of room tint", () => {
+  const paint = (p: Record<string, unknown>, simple: boolean) =>
+    precisionSurfaceColor(
+      p,
+      "floor",
+      "selected",
+      1,
+      false,
+      simple,
+    ).getHexString();
+  assert.equal(paint({ circulation: true }, true), "ffffff");
+  assert.notEqual(paint({ circulation: true }, false), "ffffff");
+  assert.equal(
+    paint({ access: "staff" }, true),
+    paint({ access: "staff" }, false),
+  );
+  assert.equal(paint({ key: "selected" }, true), "ffe09d");
+});

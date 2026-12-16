@@ -1,3 +1,8 @@
+import {
+  closedRoomBlocks,
+  visitorWallViews,
+  recessedAreas,
+} from "./room-block-view";
 import { watchCampusRouteLabels } from "./campus-route-labels";
 import { campusLandingLayer } from "./campus-landing-layer";
 import { floorHeightDatum } from "./relative-heights";
@@ -152,7 +157,7 @@ export function PreparedProjectMapLayers({
   roomThree: requestedRoomThree,
   overviewLocked = false,
   nativeModel = false,
-  relativeHeights = false,
+  relativeHeights: requestedHeights = false,
   showPassThroughPlaces,
   showStructures,
   showDoorLocations = false,
@@ -241,6 +246,12 @@ export function PreparedProjectMapLayers({
   const windowMode = visitorContext?.windowMode ?? data.windowDisplay?.mode;
   const keepOverview = overviewLocked && !review && !nativeModel;
   const roomThree = requestedRoomThree && !keepOverview;
+  // Native floor preparation and the route ribbon already use a shared
+  // physical datum. Keep room bases, doorways, floor caps and labels on it.
+  const nativeVisitor =
+    roomThree && hasNativeEnvelopes && !review && !nativeModel;
+  const blocksOnly = nativeVisitor && !requestedHeights;
+  const relativeHeights = requestedHeights || blocksOnly;
   const elevatedGuides =
     centralLines &&
     (roomThree || nativeModel) &&
@@ -415,6 +426,7 @@ export function PreparedProjectMapLayers({
     data,
     levelIds,
     windowMode,
+    nativeModel,
     visitorContext,
     roomThree,
     prepared.presentation.nativeWindowPlanWalls,
@@ -427,6 +439,59 @@ export function PreparedProjectMapLayers({
   ]);
   // Whole-floor collections that do not depend on selection, labels or the
   // route keep their identity, so a click does not re-send them to MapLibre.
+  const lowerAreas = useMemo(
+    () =>
+      nativeVisitor
+        ? recessedAreas(
+            prepared.stairCutAreas,
+            display.records,
+            data,
+            prepared.stairCutRooms,
+          )
+        : undefined,
+    [
+      nativeVisitor,
+      prepared.stairCutAreas,
+      prepared.stairCutRooms,
+      display.records,
+      data,
+    ],
+  );
+  const stairCutAreas = useMemo(
+    () =>
+      visitorRoomSurfaces(
+        roomThree
+          ? (lowerAreas?.areas ?? prepared.stairCutAreas)
+          : physicalGround,
+        review,
+      ),
+    [roomThree, lowerAreas, prepared.stairCutAreas, physicalGround, review],
+  );
+  const areaPerimeters = useMemo(
+    () => nativeSurfacePerimeters(data, stairCutAreas),
+    [data, stairCutAreas],
+  );
+  const wallViews = useMemo(
+    () =>
+      nativeVisitor
+        ? visitorWallViews(exposedWalls, prepared.stairCutAreas, {
+            lines: areaPerimeters,
+            doors: display.doorFootprints,
+          })
+        : undefined,
+    [
+      nativeVisitor,
+      exposedWalls,
+      prepared.stairCutAreas,
+      areaPerimeters,
+      display.doorFootprints,
+    ],
+  );
+  const visibleWalls = wallViews
+    ? blocksOnly
+      ? wallViews.exterior
+      : wallViews.detailed
+    : exposedWalls;
   const staticLayers = useMemo(() => {
     const {
       records,
@@ -498,7 +563,7 @@ export function PreparedProjectMapLayers({
             !prepared.stairSurroundKeys.includes(String(f.properties?.key)),
         ),
       ),
-      exposedWalls,
+      exposedWalls: visibleWalls,
       lines,
       portals: visitorContext?.portals ?? portals,
       records,
@@ -511,7 +576,7 @@ export function PreparedProjectMapLayers({
     levelIds,
     display,
     review,
-    exposedWalls,
+    visibleWalls,
     simplifyGeometry,
     simpleRooms,
     simpleAreas,
@@ -554,13 +619,28 @@ export function PreparedProjectMapLayers({
   // on central 2D and roof labels, never add a label or invent a location.
   const centralNames = !!centralStairs || !!visitorContext?.central;
   const mapLabels = useMemo(() => {
-    if (!centralNames) return visitorLabels;
+    if (!centralNames && !lowerAreas?.drops.size) return visitorLabels;
     return {
       ...visitorLabels,
       features: visitorLabels.features.map((feature) => {
         const p = feature.properties;
         if (!p || !("key" in p) || !("compactName" in p)) return feature;
-        const name = campusSharedName(p.key, p.compactName);
+        const drop = lowerAreas?.drops.get(p.key);
+        if (drop)
+          return {
+            ...feature,
+            geometry: {
+              ...feature.geometry,
+              coordinates: drop.centre ?? feature.geometry.coordinates,
+            },
+            properties: {
+              ...p,
+              name: p.name + "\n↓ " + Number(drop.metres.toFixed(2)) + " m",
+              minZoom: ROOM_DETAIL_ZOOM,
+              priority: 0,
+            },
+          };
+        const name = centralNames && campusSharedName(p.key, p.compactName);
         return name
           ? {
               ...feature,
@@ -569,7 +649,7 @@ export function PreparedProjectMapLayers({
           : feature;
       }),
     };
-  }, [centralNames, visitorLabels]);
+  }, [centralNames, visitorLabels, lowerAreas]);
   const layers = useMemo(
     () => ({
       ...staticLayers,
@@ -577,14 +657,6 @@ export function PreparedProjectMapLayers({
       labels: review ? display.labels : mapLabels,
     }),
     [staticLayers, routeLines, review, display.labels, mapLabels],
-  );
-  const stairCutAreas = useMemo(
-    () =>
-      visitorRoomSurfaces(
-        roomThree ? prepared.stairCutAreas : physicalGround,
-        review,
-      ),
-    [roomThree, prepared.stairCutAreas, physicalGround, review],
   );
   const selectionOnlyKeys = useMemo(
     () => [
@@ -600,25 +672,25 @@ export function PreparedProjectMapLayers({
   );
   const stairCutRooms = useMemo(
     () =>
-      roomThree
-        ? prepared.stairCutRooms
-        : {
-            ...layers.roomBlocks,
-            features: [
-              ...layers.roomBlocks.features,
-              ...prepared.assumedRoomBlocks.features,
-            ],
-          },
+      blocksOnly
+        ? closedRoomBlocks(prepared.stairCutRooms, display.records)
+        : roomThree
+          ? prepared.stairCutRooms
+          : {
+              ...layers.roomBlocks,
+              features: [
+                ...layers.roomBlocks.features,
+                ...prepared.assumedRoomBlocks.features,
+              ],
+            },
     [
       roomThree,
+      blocksOnly,
+      display.records,
       prepared.stairCutRooms,
       prepared.assumedRoomBlocks,
       layers.roomBlocks,
     ],
-  );
-  const areaPerimeters = useMemo(
-    () => nativeSurfacePerimeters(data, stairCutAreas),
-    [data, stairCutAreas],
   );
   const roomPerimeters = useMemo(
     () => nativeSurfacePerimeters(data, stairCutRooms),
@@ -1408,10 +1480,12 @@ export function PreparedProjectMapLayers({
       map.addLayer(
         precisionSurfaceLayer(stairCutAreas, data.alignment.originGeographic, {
           kind: "floor",
+          perimeters: lowerAreas?.drops.size ? areaPerimeters : undefined,
           relativeHeights,
           circulationOnly,
           selected,
-          quietRoomColors: true,
+          quietRoomColors: !blocksOnly,
+          blocksOnly,
           opacity: geometryOpacity,
         }),
         "project-room-boxes",
@@ -1425,7 +1499,8 @@ export function PreparedProjectMapLayers({
           relativeHeights,
           circulationOnly,
           selected,
-          quietRoomColors: true,
+          quietRoomColors: !blocksOnly,
+          blocksOnly,
           opacity: geometryOpacity,
         }),
         "project-network-line",
@@ -1508,7 +1583,7 @@ export function PreparedProjectMapLayers({
         ? "visible"
         : "none",
     );
-    if (roomThree && !nativeModel)
+    if (roomThree && !nativeModel && !blocksOnly)
       for (const { glass, walls } of windowParts) {
         if (walls.features.length > 0)
           map.addLayer(
@@ -1787,9 +1862,22 @@ export function PreparedProjectMapLayers({
       ["project-door-fill", "fill-color"],
       ["project-door-boxes", "fill-extrusion-color"],
     ] as const)
-      map.setPaintProperty(id, property, review ? ["get", "color"] : "#d7e2e5");
+      map.setPaintProperty(
+        id,
+        property,
+        review ? ["get", "color"] : blocksOnly ? "#9ecbf1" : "#d7e2e5",
+      );
     for (const id of ["project-door-fill", "project-door-boxes"])
-      map.setFilter(id, ["!=", ["get", "roomDisplayFilled"], true]);
+      map.setFilter(
+        id,
+        blocksOnly
+          ? [
+              "all",
+              ["==", ["get", "state"], "connected"],
+              ["!=", ["get", "roomDisplayFilled"], true],
+            ]
+          : ["!=", ["get", "roomDisplayFilled"], true],
+      );
     map.setLayoutProperty(
       "project-door-boxes",
       "visibility",
@@ -1974,21 +2062,6 @@ export function PreparedProjectMapLayers({
           map.moveLayer(id);
         }
       }
-      if (centralLines)
-        map.addLayer(
-          campusLandingLayer(
-            "project-central-landings",
-            centralLines,
-            data,
-            elevatedGuides
-              ? (visitorContext?.floorDatumFeet ??
-                  floorHeightDatum(data, levelIds))
-              : undefined,
-            route,
-            levelIds,
-            building,
-          ),
-        );
       map.moveLayer("project-route-halo");
       map.moveLayer(ids[4]);
     } else
@@ -1997,6 +2070,22 @@ export function PreparedProjectMapLayers({
           const id = `project-network-${role}-${suffix}`;
           if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", "none");
         }
+    // A/B belong to the trip, even with the optional hallway network off.
+    if (centralLines || (centralStairs && route && nativeVisitor))
+      map.addLayer(
+        campusLandingLayer(
+          "project-central-landings",
+          centralLines,
+          data,
+          elevatedGuides || nativeVisitor
+            ? (visitorContext?.floorDatumFeet ??
+                floorHeightDatum(data, levelIds))
+            : undefined,
+          route,
+          levelIds,
+          building,
+        ),
+      );
     // Selection paint belongs to the same synchronization pass as base paint.
     // An unrelated UI render can refresh layers without changing the selection.
     const selectedStairKeys = visitorContext
@@ -2465,6 +2554,7 @@ export function PreparedProjectMapLayers({
     display,
     connectorMarkers,
     areaPerimeters,
+    lowerAreas,
     roomPerimeters,
     overviewBacking,
     overviewFloor,
@@ -2492,6 +2582,8 @@ export function PreparedProjectMapLayers({
     simplifyGeometry,
     roomThree,
     preciseSurfaces,
+    blocksOnly,
+    nativeVisitor,
     nativeModel,
     relativeHeights,
     route,
