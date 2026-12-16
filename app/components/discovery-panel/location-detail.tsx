@@ -82,8 +82,10 @@ function safeHttpUrl(value: unknown): string | null {
 }
 
 function safeImageUrl(value: unknown): string | null {
-  if (typeof value === "string" && /^\/assets\/[\w./-]+$/.test(value))
-    return value;
+  if (typeof value === "string" && /^\/assets\/[\w./-]+$/.test(value)) {
+    if (value.split("/").includes("..")) return null;
+    return import.meta.env.BASE_URL + value.slice(1);
+  }
   return safeHttpUrl(value);
 }
 
