@@ -5,6 +5,7 @@ import type {
   MultiPolygon,
   Polygon,
 } from "geojson";
+import type { RoomOutlines, StaffInset } from "./room-block-view";
 import type { IndoorDataset } from "./contract";
 import { hiddenLectureStairIds } from "./lecture-stair-display";
 import {
@@ -32,7 +33,9 @@ export function lectureRoomDetails(
     type: "FeatureCollection",
     features: [],
   };
-  const result = { tiers, rims, covers };
+  const openings = new Map<string, ClipParts>();
+  const insets: StaffInset[] = [];
+  const result = { tiers, rims, covers, openings, insets };
   if (!data.stairDisplay?.sourceFlights?.length) return result;
   const recessed = new Map(
     areas.features.flatMap(({ properties: p }) =>
@@ -106,9 +109,13 @@ export function lectureRoomDetails(
       emitted.add(key);
       // The upper landing extends past the seating cut. Follow the room's
       // entrance footprint, never a line across the top of the stairs.
-      // The optional schematic cover follows the post-cut seating footprint.
-      // Keep its holes, never fill the upper landing or register a closed room.
+      // Retain the measured lower face as the fallback and as the inner
+      // edge of the exposed ledge. The upper room can have its own holes.
       const footprint = p.nativeBoundaryPartsFeet as ClipParts;
+      openings.set(
+        key,
+        room.ringsFeet.slice(1).map((hole) => [hole.map(project)]),
+      );
       covers.features.push({
         type: "Feature",
         properties: {
@@ -150,5 +157,140 @@ export function lectureRoomDetails(
       // An unusable contour cannot establish a partial flight.
     }
   }
+  // A separate staff face can sit on the same lower slab between rooms.
+  // Require two distinct, measured lower-door neighbours at one datum.
+  if (emitted.size >= 2 && data.doors?.length) {
+    for (const { properties: p } of areas.features) {
+      if (
+        !p?.key ||
+        p.access !== "staff" ||
+        !p.restricted ||
+        p.circulation ||
+        !p.nativePhysical ||
+        p.boundarySource !== "source-native-face" ||
+        p.boundaryReviewRequired ||
+        p.placeCount !== 1 ||
+        !Number.isFinite(p.base) ||
+        p.nativeBoundaryPartsFeet?.length !== 1 ||
+        p.nativeBoundaryPartsFeet[0].length !== 1
+      )
+        continue;
+      const neighbours = new Set<string>();
+      for (const door of data.doors) {
+        if (
+          door.levelId !== p.levelId ||
+          door.state !== "connected" ||
+          !door.footprintFeet?.length ||
+          door.roomKeys.length !== 2 ||
+          !door.roomKeys.includes(p.key)
+        )
+          continue;
+        for (const key of door.roomKeys)
+          if (emitted.has(key)) neighbours.add(key);
+      }
+      if (neighbours.size < 2) continue;
+      const adjacent = rims.features.filter((r) =>
+        neighbours.has(r.properties?.key),
+      );
+      const base = adjacent[0].properties!.base;
+      if (
+        !adjacent.every(
+          (r) =>
+            r.properties?.lowerLevelId === p.levelId &&
+            r.properties?.base === base,
+        )
+      )
+        continue;
+      insets.push({
+        key: p.key,
+        base,
+        lowerBase: p.base,
+        lowerLevelId: p.levelId,
+        neighbours: [...neighbours],
+        ring: p.nativeBoundaryPartsFeet[0][0].map(project),
+      });
+    }
+  }
   return result;
+}
+
+// Only simplified 3D room paint uses the joined contour. Do not change
+// native treads, areas, hits, portal states or the detailed height view.
+export function fittedLectureSurfaces(
+  lecture: ReturnType<typeof lectureRoomDetails>,
+  outlines: RoomOutlines,
+) {
+  const stepped = [...lecture.tiers.features];
+  const covers = lecture.covers.features.map((cover) => {
+    const p = cover.properties!;
+    const outline = outlines.get(p.key);
+    const lower = cover.geometry.coordinates as ClipParts;
+    if (!outline || lower.length !== 1) return cover;
+    try {
+      const holes: ClipParts = [
+        ...lower[0].slice(1).map((hole) => [hole]),
+        ...(lecture.openings.get(p.key) ?? []),
+      ];
+      const top = pc.difference([outline.ring as [number, number][]], holes);
+      if (top.length !== 1 || pc.intersection(top, lower).length === 0)
+        return cover;
+      if (outline.sharedEdges.length > 0) {
+        const edge = pc.intersection(
+          pc.difference(top, lower),
+          pc.union(outline.sharedEdges as ClipParts),
+        );
+        if (edge.length > 0)
+          stepped.push({
+            type: "Feature",
+            properties: {
+              displayOnly: true,
+              base: p.base,
+              height: p.base + 0.03,
+              color: "#b9b9b4",
+            },
+            geometry: { type: "MultiPolygon", coordinates: edge },
+          });
+      }
+      return { ...cover, geometry: { ...cover.geometry, coordinates: top } };
+    } catch {
+      return cover;
+    }
+  });
+  // Use flat staff paint at the entrance plane, never an extruded block.
+  // Exclude partial fits and overlaps. The lower floor remains untouched.
+  for (const inset of lecture.insets) {
+    const joined = outlines.get(inset.key);
+    if (!joined) continue;
+    try {
+      const shape = pc.union([joined.ring as [number, number][]]);
+      if (
+        shape.length !== 1 ||
+        shape[0].length !== 1 ||
+        pc.difference([inset.ring], shape).length > 0 ||
+        covers.some(
+          (c) =>
+            pc.intersection(shape, c.geometry.coordinates as ClipParts).length,
+        )
+      )
+        continue;
+      const z = inset.base + 0.025;
+      covers.push({
+        type: "Feature",
+        properties: {
+          key: inset.key,
+          access: "staff",
+          displayOnly: true,
+          base: z,
+          height: z,
+        },
+        geometry: { type: "MultiPolygon", coordinates: shape },
+      });
+    } catch {
+      // Leave the measured staff floor visible if its edges cannot be joined.
+    }
+  }
+  return {
+    solid: { ...lecture.covers, features: covers },
+    steps: { ...lecture.tiers, features: stepped },
+  };
 }

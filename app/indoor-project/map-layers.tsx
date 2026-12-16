@@ -3,7 +3,10 @@ import {
   visitorWallViews,
   recessedAreas,
 } from "./room-block-view";
-import { lectureRoomDetails } from "./lecture-room-details";
+import {
+  lectureRoomDetails,
+  fittedLectureSurfaces,
+} from "./lecture-room-details";
 import { watchCampusRouteLabels } from "./campus-route-labels";
 import { campusLandingLayer } from "./campus-landing-layer";
 import { floorHeightDatum } from "./relative-heights";
@@ -495,6 +498,7 @@ export function PreparedProjectMapLayers({
         ? visitorWallViews(exposedWalls, prepared.stairCutAreas, {
             lines: areaPerimeters,
             rims: lecture?.rims,
+            insets: lecture?.insets,
             doors: display.doorFootprints,
           })
         : undefined,
@@ -715,8 +719,18 @@ export function PreparedProjectMapLayers({
       layers.roomBlocks,
     ],
   );
-  const theatreSurfaces =
-    blocksOnly && !showTheatreSteps ? lecture?.covers : lecture?.tiers;
+  const fitted = useMemo(
+    () =>
+      blocksOnly && lecture && wallViews
+        ? fittedLectureSurfaces(lecture, wallViews.roomOutlines)
+        : undefined,
+    [blocksOnly, lecture, wallViews],
+  );
+  const theatreSurfaces = fitted
+    ? showTheatreSteps
+      ? fitted.steps
+      : fitted.solid
+    : lecture?.tiers;
   const visibleRoomSurfaces = useMemo(
     () =>
       theatreSurfaces?.features.length

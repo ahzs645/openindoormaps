@@ -10,6 +10,21 @@ import type { IndoorRecord } from "./contract";
 import { EXPOSED_WALL_HEIGHT_METRES } from "./display-geometry";
 
 type Shapes = FeatureCollection<MultiPolygon>;
+export interface StaffInset {
+  key: string;
+  base: number;
+  lowerBase: number;
+  lowerLevelId: number;
+  neighbours: string[];
+  ring: [number, number][];
+}
+export type RoomOutlines = Map<
+  string,
+  {
+    ring: Position[];
+    sharedEdges: MultiPolygon["coordinates"];
+  }
+>;
 
 // Use only prepared, closed volumes. A floor face, pin or door on its own
 // cannot turn an open area into a room. Keep original rings and height cuts.
@@ -257,11 +272,13 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
     lines: FeatureCollection<MultiLineString>,
     doors: FeatureCollection<Polygon>,
     rims?: FeatureCollection<MultiLineString>,
+    insets: StaffInset[] = [],
   ) {
     // The grid only finds candidates. Cut each supported run at the actual
     // door span, not the padded search box. A door need not be routable.
     type Door = (typeof doors.features)[number];
     const openings = new Map<number, Door[]>();
+    const roomOutlines: RoomOutlines = new Map();
     const panels: Shapes = { type: "FeatureCollection", features: [] };
     for (const f of doors.features) {
       const pts = f.geometry.coordinates[0];
@@ -285,10 +302,21 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
     const features: Shapes["features"] = [];
     // Join a recessed room to an existing facade or shared return. Only
     // presentation outlines snap. The original slab and door rings stay put.
-    const runs: { a: Position; b: Position; base: number }[] = [];
-    const nearest = (q: Position, base: number, limit: number) => {
+    const runs: {
+      a: Position;
+      b: Position;
+      base: number;
+      exterior: boolean;
+    }[] = [];
+    const nearest = (
+      q: Position,
+      base: number,
+      limit: number,
+      exteriorOnly = false,
+    ) => {
       let best = q;
-      for (const { a, b, base: z } of runs) {
+      for (const { a, b, base: z, exterior } of runs) {
+        if (exteriorOnly && !exterior) continue;
         if (Math.abs(z - base) > 0.001) continue;
         const vx = (b[0] - a[0]) * dx,
           vy = (b[1] - a[1]) * dy;
@@ -311,6 +339,43 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
       }
       return best;
     };
+    const joinLimit = 0.65;
+    const distance = (a: Position, b: Position) =>
+      Math.hypot((a[0] - b[0]) * dx, (a[1] - b[1]) * dy);
+    const snapRim = (q: Position, base: number) => {
+      // A projection onto just one side of a corner leaves a triangular
+      // sliver on the other. Prefer a real turn where two runs meet.
+      const nearby = runs.filter(
+        (run) =>
+          Math.abs(run.base - base) < 0.001 &&
+          (distance(q, run.a) < joinLimit || distance(q, run.b) < joinLimit),
+      );
+      let best: Position | undefined,
+        limit = joinLimit;
+      for (const { a, b } of nearby) {
+        if (distance(q, b) >= limit) continue;
+        const angle = Math.atan2((b[1] - a[1]) * dy, (b[0] - a[0]) * dx);
+        if (
+          nearby.some(
+            (next) =>
+              distance(next.a, b) < 0.02 &&
+              Math.abs(
+                Math.sin(
+                  angle -
+                    Math.atan2(
+                      (next.b[1] - next.a[1]) * dy,
+                      (next.b[0] - next.a[0]) * dx,
+                    ),
+                ),
+              ) > 0.1,
+          )
+        ) {
+          best = b;
+          limit = distance(q, b);
+        }
+      }
+      return best ?? nearest(q, base, joinLimit);
+    };
     for (const f of [...lines.features, ...(rims?.features ?? [])]) {
       const p = f.properties;
       if (!p || !Number.isFinite(p.base)) continue;
@@ -323,8 +388,12 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
       const coordinates: MultiPolygon["coordinates"] = [];
       for (const sourceRing of f.geometry.coordinates) {
         const ring = rim
-          ? sourceRing.map((q) => nearest(q, p.base, 0.65))
+          ? sourceRing.map((q) => snapRim(q, p.base))
           : sourceRing;
+        // Use exactly the same joined line for the facade, door panels and
+        // room fill. The upper entrance can extend past the lower slab.
+        const sharedEdges: MultiPolygon["coordinates"] = [];
+        if (rim && p.key) roomOutlines.set(p.key, { ring, sharedEdges });
         for (let j = 1; j < ring.length; j++) {
           const a = ring[j - 1],
             b = ring[j];
@@ -344,8 +413,22 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
               const q = point(t * length, 0);
               return nearest(q, p.base, 0.25) !== q;
             })
-          )
+          ) {
+            // The facade already supplies this wall. Keep a narrow band to
+            // finish the visible ledge above the retaining face in Steps.
+            const margin = joinLimit;
+            const corner = point(-margin, -margin);
+            sharedEdges.push([
+              [
+                corner,
+                point(length + margin, -margin),
+                point(length + margin, margin),
+                point(-margin, margin),
+                corner,
+              ],
+            ]);
             continue;
+          }
           const candidates = new Set<Door>();
           let start = -1;
           for (let k = 0; k <= steps; k++) {
@@ -382,6 +465,7 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
                 newRuns.push({
                   a: point(from, 0),
                   b: point(to, 0),
+                  exterior: !rim,
                   base: p.base,
                 });
               const cuts = [...candidates]
@@ -492,9 +576,76 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
           },
         });
     }
+    // A lower staff room between theatres may share a schematic outline.
+    // Follow only existing corners and runs. Never bridge an open passage.
+    for (const inset of insets) {
+      if (!inset.neighbours.every((key) => roomOutlines.has(key))) continue;
+      const corners = inset.neighbours.flatMap(
+        (key) => roomOutlines.get(key)!.ring,
+      );
+      if (corners.length === 0) continue;
+      const ring: Position[] = [];
+      for (const q of inset.ring) {
+        const corner = corners.reduce((a, b) =>
+          distance(q, a) < distance(q, b) ? a : b,
+        );
+        if (distance(q, corner) <= joinLimit && corner !== ring.at(-1))
+          ring.push(corner);
+      }
+      if (ring.length > 1 && ring[0] !== ring.at(-1)) ring.push(ring[0]);
+      if (ring.length < 4) continue;
+      const retaining: MultiPolygon["coordinates"] = [];
+      const supported = ring.slice(1).every((b, i) => {
+        const a = ring[i],
+          length = distance(a, b),
+          count = Math.ceil(length / cell);
+        let outside = length > 0 && inset.base > inset.lowerBase;
+
+        for (let j = 0; j < count; j++) {
+          const t = (j + 0.5) / count;
+          const q = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+          if (nearest(q, inset.base, 0.25) === q) return false;
+          if (
+            outside &&
+            (nearest(q, inset.base, 0.25, true) === q ||
+              nearest(q, inset.lowerBase, 0.25, true) !== q)
+          )
+            outside = false;
+        }
+        // Continue just the exposed facade below the entry plane. The
+        // two adjoining theatre sides already have their own retaining faces.
+        if (outside) {
+          const nx = (((-(b[1] - a[1]) * dy) / length) * 0.095) / dx,
+            ny = ((((b[0] - a[0]) * dx) / length) * 0.095) / dy;
+          const side = (v: Position, sign: number) => [
+            v[0] + nx * sign,
+            v[1] + ny * sign,
+          ];
+          retaining.push([
+            [side(a, 1), side(b, 1), side(b, -1), side(a, -1), side(a, 1)],
+          ]);
+        }
+        return true;
+      });
+      if (!supported) continue;
+      roomOutlines.set(inset.key, { ring, sharedEdges: [] });
+      if (retaining.length > 0)
+        features.push({
+          type: "Feature",
+          properties: {
+            displayOnly: true,
+            kind: "wall",
+            levelId: inset.lowerLevelId,
+            base: inset.lowerBase,
+            height: inset.base,
+          },
+          geometry: { type: "MultiPolygon", coordinates: retaining },
+        });
+    }
     return {
       exterior: { type: "FeatureCollection" as const, features },
       panels,
+      roomOutlines,
     };
   }
   return { sample, facade };
@@ -511,11 +662,18 @@ export function visitorWallViews(
     lines: FeatureCollection<MultiLineString>;
     doors: FeatureCollection<Polygon>;
     rims?: FeatureCollection<MultiLineString>;
+    insets?: StaffInset[];
   },
 ) {
   const empty: Shapes = { type: "FeatureCollection", features: [] };
   const grid = walls.features.length > 0 && floorMask(floor);
-  if (!grid) return { detailed: walls, exterior: empty, panels: empty };
+  if (!grid)
+    return {
+      detailed: walls,
+      exterior: empty,
+      panels: empty,
+      roomOutlines: new Map() as RoomOutlines,
+    };
   const owners = new Map<
     string,
     { feature: Shapes["features"][number]; support: number }
@@ -551,6 +709,6 @@ export function visitorWallViews(
       : walls;
   return {
     detailed,
-    ...grid.facade(outline.lines, outline.doors, outline.rims),
+    ...grid.facade(outline.lines, outline.doors, outline.rims, outline.insets),
   };
 }

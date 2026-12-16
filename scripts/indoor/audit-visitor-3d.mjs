@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { unzipSync } from "fflate";
 import { fetchHostedProject } from "../../app/indoor-project/hosted-project.ts";
-import { lectureRoomDetails } from "../../app/indoor-project/lecture-room-details.ts";
+import pointInPolygon from "@turf/boolean-point-in-polygon";
+import {
+  fittedLectureSurfaces,
+  lectureRoomDetails,
+} from "../../app/indoor-project/lecture-room-details.ts";
 import process from "node:process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -96,11 +100,16 @@ async function review(scope) {
   );
   const blocks = closedRoomBlocks(floor.stairCutRooms, records);
   const lecture = viewer ? lectureRoomDetails(viewer, areas) : undefined;
-  const { detailed, exterior, panels } = visitorWallViews(source, areas, {
-    rims: lecture?.rims,
-    lines: nativeSurfacePerimeters(shell, areas),
-    doors: doorFootprints,
-  });
+  const { detailed, exterior, panels, roomOutlines } = visitorWallViews(
+    source,
+    areas,
+    {
+      rims: lecture?.rims,
+      insets: lecture?.insets,
+      lines: nativeSurfacePerimeters(shell, areas),
+      doors: doorFootprints,
+    },
+  );
   const repeats = repeatedCuts(detailed);
   assert.equal(repeats, 0, scope.label);
   for (const { properties: p } of blocks.features) {
@@ -135,6 +144,10 @@ async function review(scope) {
     doorIds.add(p.sourceDoor);
   }
   const tiers = {};
+  const fittedDoors = new Set();
+  const staffInsets = [];
+  const sourceDoors = new Map(viewer?.doors?.map((d) => [d.id, d]) ?? []);
+  const midpoint = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   if (lecture) {
     for (const { properties: p } of lecture.tiers.features) {
       const room = areas.features.find(
@@ -156,6 +169,38 @@ async function review(scope) {
       lecture.rims.features.length,
       scope.label,
     );
+    const fitted = fittedLectureSurfaces(lecture, roomOutlines);
+    for (const cover of fitted.solid.features) {
+      const key = cover.properties.key;
+      if (cover.properties.access === "staff") {
+        const p = cover.properties;
+        assert.ok(
+          p.displayOnly && p.base === p.height && !drops.has(key),
+          scope.label,
+        );
+        const room = records.find((r) => r.key === key);
+        assert.equal(room?.access, "staff", scope.label);
+        staffInsets.push(room.number ?? key);
+        continue;
+      }
+      const rim = lecture.rims.features.find((f) => f.properties.key === key);
+      // A fitted room ends at the panel. Its corridor side must stay clear.
+      for (const panel of panels.features) {
+        const { sourceDoor, levelId } = panel.properties;
+        if (
+          levelId !== rim.properties.levelId ||
+          !sourceDoors.get(sourceDoor)?.roomKeys?.includes(key)
+        )
+          continue;
+        const [a, b, c, d] = panel.geometry.coordinates[0][0];
+        assert.notEqual(
+          pointInPolygon(midpoint(a, b), cover),
+          pointInPolygon(midpoint(c, d), cover),
+          scope.label + " door " + sourceDoor,
+        );
+        fittedDoors.add(sourceDoor);
+      }
+    }
     for (const { properties: p } of lecture.covers.features)
       assert.ok(
         p.displayOnly && p.height > p.base && drops.has(p.key),
@@ -169,7 +214,13 @@ async function review(scope) {
   }
   return {
     scope: scope.label,
-    ...(lecture ? { tierElevationsAboveSlabMetres: tiers } : {}),
+    ...(lecture
+      ? {
+          tierElevationsAboveSlabMetres: tiers,
+          fittedTheatreDoors: fittedDoors.size,
+          staffInsets,
+        }
+      : {}),
     source: source.features.length,
     detailed: detailed.features.length,
     repeatedBefore: repeatedCuts(source),
@@ -177,6 +228,11 @@ async function review(scope) {
     facadeSegments: exterior.features.reduce(
       (sum, f) =>
         sum + (f.properties.roomRim ? 0 : f.geometry.coordinates.length),
+      0,
+    ),
+    staffRetainingSegments: exterior.features.reduce(
+      (n, f) =>
+        n + (f.properties.displayOnly ? f.geometry.coordinates.length : 0),
       0,
     ),
     roomBlocks: blocks.features.length,

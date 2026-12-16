@@ -413,7 +413,9 @@ export default function IndoorProjectPage() {
     ),
     [modelStatus, setModelStatus] = useState(""),
     [theatresAvailable, setTheatresAvailable] = useState(false),
-    [showTheatreSteps, setShowTheatreSteps] = useState(true),
+    [showTheatreSteps, setShowTheatreSteps] = useState(
+      () => hostedParams.get("theatres") !== "solid",
+    ),
     [fullSourceContext, setFullSourceContext] = useState(false),
     [showSourcePatches, setShowSourcePatches] = useState(true),
     [search, setSearch] = useState(""),

@@ -349,3 +349,83 @@ test("measured unmatched doors close visually, without a route or a perpendicula
   assert.equal(p?.key, undefined);
   assert.deepEqual(door, before);
 });
+
+test("a nearby facade turn joins both sides of the room fill without leaving an angled sliver", () => {
+  const rim = ring(0.3, 0.4, 6, 8);
+  const { roomOutlines } = views(
+    collection(wall(0, 1, 1)),
+    collection(slab(0, 0, 10, 10)),
+    undefined,
+    {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: { key: "A", levelId: 1, base: 1 },
+          geometry: { type: "MultiLineString", coordinates: [rim] },
+        },
+      ],
+    },
+  );
+  const joined = roomOutlines.get("A")!;
+  assert.deepEqual(joined.ring[0], [0, 0]);
+  assert.deepEqual(joined.ring.at(-1), joined.ring[0]);
+  assert.equal(joined.sharedEdges.length, 2);
+  assert.deepEqual(rim, ring(0.3, 0.4, 6, 8));
+});
+
+test("an inset can follow existing walls but cannot bridge an open end", () => {
+  const run = (top: number) =>
+    visitorWallViews(
+      collection(wall(0, 1, 1)),
+      collection(slab(0, 0, 10, 10)),
+      {
+        doors: { type: "FeatureCollection", features: [] },
+        lines: {
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              properties: { nativeFloor: true, base: 1, levelId: 1 },
+              geometry: {
+                type: "MultiLineString",
+                coordinates: [ring(0, 0, 10, 10)],
+              },
+            },
+          ],
+        },
+        rims: {
+          type: "FeatureCollection",
+          features: [0, 6].map((x, i) => ({
+            type: "Feature",
+            properties: { base: 1, key: String(i), levelId: 1 },
+            geometry: {
+              type: "MultiLineString",
+              coordinates: [ring(x, 0, x + 4, top)],
+            },
+          })),
+        },
+        insets: [
+          {
+            key: "private",
+            lowerBase: 0,
+            lowerLevelId: 0,
+            base: 1,
+            neighbours: ["0", "1"],
+            ring: ring(4.1, 0.2, 5.9, top - 0.2) as [number, number][],
+          },
+        ],
+      },
+    );
+  const closed = run(10);
+  assert.ok(closed.roomOutlines.has("private"));
+  const retaining = closed.exterior.features.filter(
+    (f) => f.properties?.displayOnly,
+  );
+  assert.equal(retaining.length, 1);
+  assert.equal(retaining[0].geometry.coordinates.length, 2);
+  assert.equal(retaining[0].properties?.base, 0);
+  assert.equal(retaining[0].properties?.height, 1);
+  assert.ok(!run(8).exterior.features.some((f) => f.properties?.displayOnly));
+  assert.ok(!run(8).roomOutlines.has("private"));
+});
