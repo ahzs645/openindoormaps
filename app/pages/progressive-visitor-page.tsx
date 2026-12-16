@@ -1,4 +1,8 @@
 import {
+  loadVisitor3dFloor,
+  type VisitorDrawingView,
+} from "~/indoor-project/visitor-3d-floor";
+import {
   decodeVisitorDetails,
   type VisitorDetails,
 } from "../indoor-project/visitor-3d-details";
@@ -51,7 +55,6 @@ import { mapReady } from "~/components/map/map-ready";
 import {
   ProgressiveVisitorClient,
   type VisitorOfflineProgress,
-  type VisitorScopeView,
 } from "~/indoor-project/progressive-visitor-client";
 import { VisitorRenderStatus } from "~/indoor-project/visitor-render-status";
 import {
@@ -241,7 +244,7 @@ function DetailedLayers({
 }: {
   central: boolean;
   shell: ProgressiveShell;
-  current: VisitorScopeView;
+  current: VisitorDrawingView;
   relative: boolean;
   three: boolean;
   theatreSteps: boolean;
@@ -262,10 +265,11 @@ function DetailedLayers({
     },
     [map],
   );
-  const display = current.display!;
+  const display = current.display;
+  const prepared = display?.preparedFloor ?? current.compact!.floor;
   const nativeDisplay =
     shell.display.nativeIndoorEnvelopes ||
-    display.nativeFaces.regions.length > 0;
+    (display?.nativeFaces.regions.length ?? 0) > 0;
   const data = useMemo<IndoorDataset>(
     () => ({
       format: "reviter-indoor",
@@ -275,7 +279,7 @@ function DetailedLayers({
       alignment: shell.alignment,
       floors: shell.floors,
       nativeLevels: shell.nativeLevels,
-      records: display.preparedFloor.presentation.display.records,
+      records: prepared.presentation.display.records,
       nodes: current.context?.rampNodes ?? [],
       edges: current.context?.rampEdges ?? [],
       rampDisplay: current.context?.rampDisplay,
@@ -298,21 +302,23 @@ function DetailedLayers({
           }
         : {}),
     }),
-    [shell, display, current.context, drawing, three, relative],
+    [shell, prepared, current.context, drawing, three, relative],
   );
   const context = useMemo(
     () => ({
       ...shell.display,
       ...current.context!,
+      compact: current.compact,
       central,
       visitorLabels: three
-        ? display.preparedFloor.presentation.display.labels
+        ? prepared.presentation.display.labels
         : current.context!.visitorLabels,
     }),
-    [shell.display, current.context, display, three, central],
+    [shell.display, current.context, current.compact, prepared, three, central],
   );
   useMemo(
     () =>
+      display &&
       registerVerifiedPreparedDisplay(
         display.preparedFloor,
         display.nativeFaces,
@@ -332,7 +338,7 @@ function DetailedLayers({
   return (
     <>
       <PreparedProjectMapLayers
-        prepared={display.preparedFloor}
+        prepared={prepared}
         visitorContext={context}
         basemapVisibility={basemapVisibility}
         data={data}
@@ -357,7 +363,7 @@ function DetailedLayers({
         onPick={pick}
         onFitReady={ready}
       />
-      {!three && nativeDisplay && (
+      {!three && nativeDisplay && display && (
         <NativeExploreLayer
           central={central}
           visitorOnly
@@ -454,7 +460,7 @@ export default function ProgressiveVisitorPage() {
   const configuredMap = !!params.get("manifest");
   const [url, setUrl] = useState(params.get("manifest") ?? "");
   const [client, setClient] = useState<ProgressiveVisitorClient>();
-  const [current, setCurrent] = useState<VisitorScopeView>();
+  const [current, setCurrent] = useState<VisitorDrawingView>();
   const [scopeId, setScopeId] = useState("");
   const [zoom, setZoom] = useState(17);
   const [fitVersion, setFitVersion] = useState(0);
@@ -812,7 +818,7 @@ export default function ProgressiveVisitorPage() {
   const showLegacyDetail =
     !visiblePlan &&
     !locked &&
-    !!current?.display &&
+    !!(current?.display || (wantsDrawing && current?.compact)) &&
     !!current.context &&
     (!planWanted || currentPlan?.status === "missing");
   const physicalPaths = showRouteHeights(
@@ -845,7 +851,7 @@ export default function ProgressiveVisitorPage() {
     // An explicit visit to 3D may have decoded the large floor. Returning to
     // its checked 2D drawing releases that UI reference, retaining the route.
     setCurrent((old) =>
-      old?.scope.id === visiblePlan.scopeId && old.display
+      old?.scope.id === visiblePlan.scopeId && (old.display || old.compact)
         ? { scope: old.scope, overview: old.overview }
         : old,
     );
@@ -857,6 +863,11 @@ export default function ProgressiveVisitorPage() {
     !locked &&
     (detail || mode !== "2d" || requestedDetailScope === scopeKey) &&
     (!planWanted || currentPlan?.status === "missing");
+  const useCompact =
+    !!import.meta.env.VITE_VISITOR_FLOORS_SHA256 &&
+    wantsDrawing &&
+    requestDetail &&
+    !client?.offlineOnly;
   const currentScopeFailure =
     scopeFailure?.scopeKey === scopeKey && scopeFailure.detail === requestDetail
       ? scopeFailure
@@ -866,7 +877,7 @@ export default function ProgressiveVisitorPage() {
   }, [detail, scopeKey]);
   const shownCurrent = useMemo(
     () =>
-      current && !showLegacyDetail && current.display
+      current && !showLegacyDetail && (current.display || current.compact)
         ? { scope: current.scope, overview: current.overview }
         : current,
     [current, showLegacyDetail],
@@ -878,7 +889,10 @@ export default function ProgressiveVisitorPage() {
       current?.scope.id === scopeId &&
       current.scope.display.descriptor.bindingSha256 ===
         wanted?.display.descriptor.bindingSha256;
-    if (sameScope && (requestDetail ? !!current?.display : true)) {
+    if (
+      sameScope &&
+      (!requestDetail || current?.display || (useCompact && current?.compact))
+    ) {
       setLoading(false);
       return;
     }
@@ -903,6 +917,21 @@ export default function ProgressiveVisitorPage() {
           controller.signal,
         );
         release = heavyWorkerSchedule.begin("floor");
+      }
+      if (useCompact && wanted) {
+        const compact = await loadVisitor3dFloor(
+          client.manifest,
+          wanted,
+          controller.signal,
+        );
+        controller.signal.throwIfAborted();
+        if (compact)
+          return {
+            scope: wanted,
+            overview: compact.overview,
+            context: compact.context,
+            compact,
+          };
       }
       return client.selectScope(scopeId, {
         detail: requestDetail,
@@ -933,7 +962,15 @@ export default function ProgressiveVisitorPage() {
     return () => controller.abort();
     // Current is the result of this effect, not a trigger for a second request.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, scopeId, requestDetail, calculating, routes, scopeRetry]);
+  }, [
+    client,
+    scopeId,
+    requestDetail,
+    useCompact,
+    calculating,
+    routes,
+    scopeRetry,
+  ]);
   // Loading and checking campus routing takes many seconds on a cold start.
   // Once a visitor picks a start or destination (or opens a directions link),
   // prepare it in the background so Calculate mostly waits for the route
@@ -2231,7 +2268,10 @@ export default function ProgressiveVisitorPage() {
           <section
             className="visitor-map"
             aria-label="Campus map"
-            data-floor-detail={String(!!visiblePlan || !!shownCurrent?.display)}
+            data-floor-detail={String(
+              !!visiblePlan ||
+                !!(shownCurrent?.display || shownCurrent?.compact),
+            )}
             data-floor-plan={String(!!visiblePlan)}
             data-zoom={zoom.toFixed(2)}
             data-detail-requested={String(requestDetail)}
@@ -2296,7 +2336,9 @@ export default function ProgressiveVisitorPage() {
                   {useCentral && showGuides && routeData && (
                     <CampusGuides
                       key={
-                        String(!!shownCurrent?.display) +
+                        String(
+                          !!(shownCurrent?.display || shownCurrent?.compact),
+                        ) +
                         ":" +
                         String(!!visiblePlan) +
                         ":" +
@@ -2330,7 +2372,9 @@ export default function ProgressiveVisitorPage() {
                   <RouteOverlay
                     key={
                       "route:" +
-                      String(!!shownCurrent?.display) +
+                      String(
+                        !!(shownCurrent?.display || shownCurrent?.compact),
+                      ) +
                       ":" +
                       String(!!visiblePlan) +
                       ":" +

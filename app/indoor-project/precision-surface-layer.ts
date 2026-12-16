@@ -441,6 +441,7 @@ export function precisionSurfaceLayer(
     opacity?: number;
     quietRoomColors?: boolean;
     blocksOnly?: boolean;
+    unionComplete?: boolean;
   },
 ): CustomLayerInterface & {
   readonly unionStatus: string;
@@ -562,7 +563,10 @@ export function precisionSurfaceLayer(
         context: gl as WebGL2RenderingContext,
       });
       renderer.autoClear = false;
-      {
+      if (options.unionComplete) {
+        unionStatus = "ready";
+        ready();
+      } else {
         // Exact set-union removes redundant contained-piece edges in a worker.
         // Room sides must follow the exterior/hole boundaries of that same set,
         // rather than extruding every internal cap partition into a thin wall.

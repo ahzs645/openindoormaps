@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMap } from "~/components/map/map";
 import { mapReady } from "~/components/map/map-ready";
-import type { VisitorScopeView } from "~/indoor-project/progressive-visitor-client";
+import type { VisitorDrawingView } from "./visitor-3d-floor";
 import type { PublishedVisitorPlan } from "./published-visitor-plan-types";
 import {
   visitorPlanSourceFeatureCounts,
@@ -19,7 +19,7 @@ export function VisitorRenderStatus({
   mode,
   assetLoading,
 }: {
-  current: VisitorScopeView;
+  current: VisitorDrawingView;
   plan?: PublishedVisitorPlan;
   mode: string;
   assetLoading: boolean;
@@ -28,7 +28,7 @@ export function VisitorRenderStatus({
   const generation = useMemo(
     () => ({
       scope: current.scope.id,
-      detail: !!current.display,
+      detail: !!(current.display || current.compact),
       plan,
       mode,
       hasMap: !!map,
@@ -46,11 +46,16 @@ export function VisitorRenderStatus({
       Object.assign(counts, visitorPlanSourceFeatureCounts(plan));
       if (plan.layers.connectors.features.length > 0)
         custom.push(VISITOR_PLAN_CONNECTORS_LAYER_ID);
-    } else if (current.display) {
-      counts["project-overview"] =
-        current.display.preparedFloor.presentation.overviewGeometry.features.length;
+    } else if (current.display || current.compact) {
+      counts["project-overview"] = (
+        current.display?.preparedFloor ?? current.compact!.floor
+      ).presentation.overviewGeometry.features.length;
       required.push("project-areas", "project-room-blocks", "project-labels");
-      if (mode === "2d" && current.display.nativeFaces.regions.length > 0) {
+      if (
+        mode === "2d" &&
+        current.display &&
+        current.display.nativeFaces.regions.length > 0
+      ) {
         for (const [suffix, drawing] of [
           ["fill", current.display.nativeFaces.fills],
           ["outline", current.display.nativeFaces.outlines],

@@ -1,3 +1,4 @@
+import type { Visitor3dFloor } from "./visitor-3d-floor";
 import { simplifiedBlockSurfaces } from "./block-silhouette";
 import { solidRoomGaps } from "./solid-room-gaps";
 import {
@@ -135,6 +136,7 @@ const EMPTY_OVERVIEW: FeatureCollection<MultiPolygon> = {
   features: [],
 };
 export type PreparedVisitorRenderContext = {
+  compact?: Visitor3dFloor;
   central?: boolean;
   nativeIndoorEnvelopes: boolean;
   nativeMaterialSections: boolean;
@@ -262,6 +264,7 @@ export function PreparedProjectMapLayers({
   const nativeVisitor =
     roomThree && hasNativeEnvelopes && !review && !nativeModel;
   const blocksOnly = nativeVisitor && !requestedHeights;
+  const baked = blocksOnly ? visitorContext?.compact?.drawing : undefined;
   const relativeHeights = requestedHeights || blocksOnly;
   const elevatedGuides =
     centralLines &&
@@ -452,15 +455,18 @@ export function PreparedProjectMapLayers({
   // route keep their identity, so a click does not re-send them to MapLibre.
   const lowerAreas = useMemo(
     () =>
-      nativeVisitor
-        ? recessedAreas(
-            prepared.stairCutAreas,
-            display.records,
-            data,
-            prepared.stairCutRooms,
-          )
-        : undefined,
+      baked
+        ? { areas: prepared.stairCutAreas, drops: new Map(baked.drops) }
+        : nativeVisitor
+          ? recessedAreas(
+              prepared.stairCutAreas,
+              display.records,
+              data,
+              prepared.stairCutRooms,
+            )
+          : undefined,
     [
+      baked,
       nativeVisitor,
       prepared.stairCutAreas,
       prepared.stairCutRooms,
@@ -479,25 +485,27 @@ export function PreparedProjectMapLayers({
     [roomThree, lowerAreas, prepared.stairCutAreas, physicalGround, review],
   );
   const areaPerimeters = useMemo(
-    () => nativeSurfacePerimeters(data, stairCutAreas),
-    [data, stairCutAreas],
+    () => baked?.areaEdges ?? nativeSurfacePerimeters(data, stairCutAreas),
+    [baked, data, stairCutAreas],
   );
   const lecture = useMemo(
     () =>
-      lowerAreas?.drops.size
+      !baked && lowerAreas?.drops.size
         ? lectureRoomDetails(data, lowerAreas.areas)
         : undefined,
-    [data, lowerAreas],
+    [baked, data, lowerAreas],
   );
   const hasTheatres =
-    blocksOnly && !circulationOnly && !!lecture?.covers.features.length;
+    blocksOnly &&
+    !circulationOnly &&
+    !!(baked?.theatres || lecture?.covers.features.length);
   useEffect(() => {
     onTheatresAvailable?.(hasTheatres);
     return () => onTheatresAvailable?.(false);
   }, [hasTheatres, onTheatresAvailable]);
   const wallViews = useMemo(
     () =>
-      nativeVisitor
+      !baked && nativeVisitor
         ? visitorWallViews(exposedWalls, prepared.stairCutAreas, {
             lines: areaPerimeters,
             rims: lecture?.rims,
@@ -506,6 +514,7 @@ export function PreparedProjectMapLayers({
           })
         : undefined,
     [
+      baked,
       nativeVisitor,
       exposedWalls,
       prepared.stairCutAreas,
@@ -531,13 +540,25 @@ export function PreparedProjectMapLayers({
   const solidWalls =
     !showTheatreSteps && !circulationOnly ? solidView?.walls : undefined;
   const visibleWalls = useMemo(() => {
+    if (baked)
+      return !showTheatreSteps && !circulationOnly && baked.theatres
+        ? baked.theatres.solidWalls
+        : baked.walls;
     if (!wallViews) return exposedWalls;
     if (!blocksOnly) return wallViews.detailed;
     return collection([
       ...(solidWalls ?? wallViews.exterior).features,
       ...wallViews.panels.features,
     ]);
-  }, [blocksOnly, wallViews, exposedWalls, solidWalls]);
+  }, [
+    baked,
+    showTheatreSteps,
+    circulationOnly,
+    blocksOnly,
+    wallViews,
+    exposedWalls,
+    solidWalls,
+  ]);
   const staticLayers = useMemo(() => {
     const {
       records,
@@ -718,19 +739,22 @@ export function PreparedProjectMapLayers({
   );
   const stairCutRooms = useMemo(
     () =>
-      blocksOnly
-        ? closedRoomBlocks(prepared.stairCutRooms, display.records)
-        : roomThree
-          ? prepared.stairCutRooms
-          : {
-              ...layers.roomBlocks,
-              features: [
-                ...layers.roomBlocks.features,
-                ...prepared.assumedRoomBlocks.features,
-              ],
-            },
+      baked
+        ? prepared.stairCutRooms
+        : blocksOnly
+          ? closedRoomBlocks(prepared.stairCutRooms, display.records)
+          : roomThree
+            ? prepared.stairCutRooms
+            : {
+                ...layers.roomBlocks,
+                features: [
+                  ...layers.roomBlocks.features,
+                  ...prepared.assumedRoomBlocks.features,
+                ],
+              },
     [
       roomThree,
+      baked,
       blocksOnly,
       display.records,
       prepared.stairCutRooms,
@@ -740,13 +764,18 @@ export function PreparedProjectMapLayers({
   );
   const blockSurfaces = useMemo(
     () =>
-      blocksOnly
-        ? simplifiedBlockSurfaces(data, stairCutRooms, display.doorFootprints)
-        : stairCutRooms,
-    [blocksOnly, data, stairCutRooms, display.doorFootprints],
+      baked
+        ? baked.blocks
+        : blocksOnly
+          ? simplifiedBlockSurfaces(data, stairCutRooms, display.doorFootprints)
+          : stairCutRooms,
+    [baked, blocksOnly, data, stairCutRooms, display.doorFootprints],
   );
-  const theatreSurfaces =
-    showTheatreSteps || !solidView
+  const theatreSurfaces = baked?.theatres
+    ? showTheatreSteps
+      ? baked.theatres.steps
+      : baked.theatres.solid
+    : showTheatreSteps || !solidView
       ? (fitted?.steps ?? lecture?.tiers)
       : solidView.rooms;
   const visibleRoomSurfaces = useMemo(
@@ -760,16 +789,21 @@ export function PreparedProjectMapLayers({
     [theatreSurfaces, blockSurfaces],
   );
   const roomPerimeters = useMemo(
-    () => nativeSurfacePerimeters(data, blockSurfaces),
-    [data, blockSurfaces],
+    () => baked?.blockEdges ?? nativeSurfacePerimeters(data, blockSurfaces),
+    [baked, data, blockSurfaces],
   );
   const campusShells =
     blocksOnly && building === "all" && !circulationOnly
-      ? campusSilhouette(data, prepared.stairCutAreas)
+      ? (baked?.buildings ?? campusSilhouette(data, prepared.stairCutAreas))
       : EMPTY_OVERVIEW;
   const overviewBacking =
-    preparedFloorOverviewGround(prepared) ?? EMPTY_OVERVIEW;
-  const overviewFloor = preparedFloorOverviewFloor(prepared) ?? EMPTY_OVERVIEW;
+    visitorContext?.compact?.overview.ground ??
+    preparedFloorOverviewGround(prepared) ??
+    EMPTY_OVERVIEW;
+  const overviewFloor =
+    visitorContext?.compact?.overview.floor ??
+    preparedFloorOverviewFloor(prepared) ??
+    EMPTY_OVERVIEW;
   useEffect(() => {
     if (!mapReady(map, isLoaded)) return;
     const effectStarted = floorDiagnosticsEnabled() ? performance.now() : 0;
@@ -1590,16 +1624,21 @@ export function PreparedProjectMapLayers({
       // paint disabled below. Local caps retain the original floor elevations
       // without extruding each contained drawing cell into an internal wall.
       map.addLayer(
-        precisionSurfaceLayer(stairCutAreas, data.alignment.originGeographic, {
-          kind: "floor",
-          perimeters: lowerAreas?.drops.size ? areaPerimeters : undefined,
-          relativeHeights,
-          circulationOnly,
-          selected,
-          quietRoomColors: !blocksOnly,
-          blocksOnly,
-          opacity: geometryOpacity,
-        }),
+        precisionSurfaceLayer(
+          baked?.areas ?? stairCutAreas,
+          data.alignment.originGeographic,
+          {
+            unionComplete: !!baked,
+            kind: "floor",
+            perimeters: lowerAreas?.drops.size ? areaPerimeters : undefined,
+            relativeHeights,
+            circulationOnly,
+            selected,
+            quietRoomColors: !blocksOnly,
+            blocksOnly,
+            opacity: geometryOpacity,
+          },
+        ),
         "project-room-boxes",
       );
       // Retain the vector room volumes for picking. Local caps and sides draw
@@ -1610,6 +1649,7 @@ export function PreparedProjectMapLayers({
           data.alignment.originGeographic,
           {
             kind: "room",
+            unionComplete: !!baked,
             perimeters: roomPerimeters,
             relativeHeights,
             circulationOnly,
@@ -2685,6 +2725,7 @@ export function PreparedProjectMapLayers({
     prepared.selectionAreas,
     selectionOnlyKeys,
     basemapVisibility,
+    baked,
     overviewDrawing,
     geometryOpacity,
     keepOverview,

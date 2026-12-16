@@ -147,3 +147,58 @@ Merge the built app with its matching private data for staging. Serve from the r
 An example link for a fresh browser is `/#/projects/visitor?manifest=%2Fdata%2Funbc%2Fmanifest.json&central=walk&view=3d&theatres=solid&paths=0`. Add `&from=rm-1487816-800e4ffde566&to=rm-1487816-1949cc41e164` to preselect the Floor 1 example. Choose **Get directions** to check the 30.1 m result. Select **Fit campus** to see the buildings again.
 
 The optional drawing contains native slab profiles, internal seating flights screened against enabled routes, and door evidence for theatre insets. Its hash is fixed at build time. The viewer checks the project and manifest revision before drawing. The worker receives its original routing data. When the file is missing or differs, the viewer falls back to the prepared floor and omits the optional controls. The normal public build has no file configured.
+
+### Export compact 3D floors
+
+The optional export uses the checked progressive visitor delivery above. Each
+available scope gets a separate compressed drawing, including combined levels
+and reference levels. A new model still needs the reviewed rooms, alignment
+and navigation preparation described in the project guide. Check the
+manifest's unavailable scopes before claiming complete coverage.
+
+Run this after generating `DETAIL_SHA` and before the private build. Choose
+a fresh output directory outside the repository. Keep the audit file outside
+the served tree because it contains room keys.
+
+```sh
+FLOOR_SHA=$(node --max-old-space-size=6200 --import tsx scripts/indoor/export-visitor-3d.ts \
+  "$ROOT/data/unbc" "$ROOT/data/visitor-3d/$DETAIL_SHA.json" \
+  "$ROOT/data/visitor-3d" "$AUDIT_DIR/visitor-3d-report.json")
+SITE_DEMOS=indoor PAGES_BASE_PATH=/ VITE_UNBC_CENTRAL_BUNDLE=1 VITE_UNBC_PROGRESSIVE=1 \
+  VITE_VISITOR_3D_SHA256="$DETAIL_SHA" VITE_VISITOR_FLOORS_SHA256="$FLOOR_SHA" \
+  npm run build:pages
+```
+
+Stage the built application with the original delivery and the generated
+`data/visitor-3d` directory. Regenerate both pins when the dataset, revision
+or drawing rules change. The ordinary public build needs neither pin.
+A link cannot override them. Serve the gzip streams in `.bin` files
+unchanged as binary data, without an HTTP Content-Encoding header.
+
+| Treatment | What the exporter does |
+| --- | --- |
+| Simplified paint | Build the same closed room blocks, exterior wall bands, door panels, solid and stepped theatres, and campus outlines as the standard 3D view. Union the eligible pieces of each surface separately using the precision worker's exact routine. |
+| Exact geometry | Keep original selection polygons and closed-block hit areas, door footprints, labels, treads, ramp context, holes and ownership. Reuse equal point pairs and geometries. Store geographic coordinates as two doubles and encode only the order of their indices as integer differences. |
+| On demand | Leave the full prepared floor and native-height architecture in the original assets. The existing plan and navigation loaders still own 2D and directions. |
+
+The viewer checks the index digest, project, revision, details hash, selected
+scope and prepared binding before loading a drawing. It checks the stored
+digest and both lengths before using geometry. Missing, damaged or stale
+drawings fall back to the original loader. Saved offline maps follow the
+existing offline path. The compact drawing is never registered as a verified
+authoring floor or used as a source of routes.
+
+The report lists input and output bytes, point counts, exact selection
+counts and room keys per scope. The room label `reduced` means fewer ring
+vertices after simplification and union. The counts exclude ring-closing
+duplicates and are distinct from triangulated GPU vertex counts. These
+labels describe the drawing only. They cannot approve an enclosure or
+change access. Deduplicate overlapping room keys and shared asset paths
+when reporting totals across scopes.
+
+For regression testing, compare fixed views with and without the floor pin.
+Check the campus overview, route, zoomed wall edges, solid and stepped seats,
+selection and native heights. Test missing or corrupt binaries and confirm
+the legacy floor loads. Time navigation through the **Map drawn** status,
+including source indexing and the rendered frame, with the same viewport,
+browser and compression on both builds.
