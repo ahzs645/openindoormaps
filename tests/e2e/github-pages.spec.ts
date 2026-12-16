@@ -239,3 +239,33 @@ test("The public 3D map paints the campus before preloading one interior", async
   });
   expect(files).toEqual(["campus", "1", "2"]);
 });
+
+test("Simple 2D switches between the detailed atlas and the coloured floor without losing a route", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(base + "#/projects/campus");
+  await page.getByRole("link", { name: "Simple 2D" }).click();
+  const view = page.locator(".scene-viewport");
+  await expect(view).toHaveAttribute("data-layer", "interior", {
+    timeout: 30_000,
+  });
+  await expect(page.getByRole("button", { name: "Tilt up" })).toHaveCount(0);
+  await page.getByText("Open areas", { exact: true }).click();
+  await expect(page.locator(".scene-key")).toContainText("shared");
+  await page.getByText("Open areas", { exact: true }).click();
+  await page.getByRole("button", { name: "Directions", exact: true }).click();
+  await page.getByRole("button", { name: "Try 08-155 to 10-1060" }).click();
+  await page.getByRole("button", { name: "Get directions" }).click();
+  await expect(page.locator(".scene-panel-toggle")).toContainText("30.1 m", {
+    timeout: 20_000,
+  });
+  await page.getByRole("link", { name: "3D map", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Tilt up" })).toBeVisible();
+  await expect(page.locator(".scene-panel-toggle")).toContainText("30.1 m");
+  await page.getByRole("link", { name: "2D map", exact: true }).click();
+  await expect(page).toHaveURL(
+    /#\/projects\/campus\?profile=walk&from=.+&to=.+/,
+  );
+});

@@ -1,3 +1,4 @@
+import { initializeNativeExactGeosOverlay } from "../../app/indoor-project/native-exact-geos-overlay";
 import { deriveNativeExplore } from "../../app/indoor-project/native-explore";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -25,6 +26,7 @@ if (
 const hash = (value: Uint8Array | string) =>
   createHash("sha256").update(value).digest("hex");
 const archive = await readFile(input);
+await initializeNativeExactGeosOverlay();
 const { dataset: data } = await readIndoorProject(archive);
 const archiveHash = hash(archive),
   datasetHash = hash(JSON.stringify(data));

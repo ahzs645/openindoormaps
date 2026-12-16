@@ -408,3 +408,16 @@ button.campus-launch:is(:hover, :focus-visible) {
     font-size: 10px;
   }
 }
+
+.campus-bar nav {
+  display: flex;
+  align-items: center;
+  background: #1e433f;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+@media (max-width: 460px) {
+  .campus-host .campus-bar:has(nav) > span {
+    display: none;
+  }
+}

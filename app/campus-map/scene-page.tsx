@@ -44,7 +44,8 @@ function floorTitle(f: CampusFloor) {
   return f === "B" ? "Basement" : "Floor " + f;
 }
 export default function CampusScenePage() {
-  const { search } = useLocation();
+  const { search, pathname } = useLocation();
+  const plan = pathname.endsWith("/plan");
   const query = new URLSearchParams(
     campusViewerHash(search) === null ? "" : search,
   );
@@ -85,8 +86,15 @@ export default function CampusScenePage() {
     map.current?.setFloor(f);
   }
   pick.current = (n) => {
-    const match =
-      places.find((p) => p.number === n && p.floor === floor) ?? find(n);
+    const target = scene.duplicateTargets.find(
+      (t) => t.floor === floor && t.number === n,
+    );
+    const match = places.find(
+      (p) =>
+        p.number === n &&
+        p.floor === floor &&
+        (!target || target.key === p.key),
+    );
     if (!match) return;
     clear();
     setOpen(true);
@@ -106,6 +114,9 @@ export default function CampusScenePage() {
       worker.current?.terminate();
     };
   }, [initial]);
+  useEffect(() => {
+    map.current?.setPlan(plan);
+  }, [plan, initial]);
   function directions() {
     clear();
     if (!a || !b || a.key === b.key) {
@@ -192,7 +203,18 @@ export default function CampusScenePage() {
         <h1>UNBC campus</h1>
         <nav aria-label="Map view">
           <Link to={atlas}>2D map</Link>
-          <span aria-current="page">3D map</span>
+          <Link
+            aria-current={plan ? "page" : undefined}
+            to={"/projects/campus/plan" + search}
+          >
+            Simple 2D
+          </Link>
+          <Link
+            aria-current={plan ? undefined : "page"}
+            to={"/projects/campus/3d" + search}
+          >
+            3D map
+          </Link>
         </nav>
       </header>
       <div className="scene-body">
@@ -387,24 +409,40 @@ export default function CampusScenePage() {
               >
                 <Minus size={18} />
               </button>
-              <button
-                type="button"
-                aria-label="Tilt up"
-                title="Tilt up"
-                onClick={() => map.current?.tilt(0.2)}
-              >
-                <ChevronUp size={18} />
-              </button>
-              <button
-                type="button"
-                aria-label="Tilt down"
-                title="Tilt down"
-                onClick={() => map.current?.tilt(-0.2)}
-              >
-                <ChevronDown size={18} />
-              </button>
+              {!plan && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Tilt up"
+                    title="Tilt up"
+                    onClick={() => map.current?.tilt(0.2)}
+                  >
+                    <ChevronUp size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Tilt down"
+                    title="Tilt down"
+                    onClick={() => map.current?.tilt(-0.2)}
+                  >
+                    <ChevronDown size={18} />
+                  </button>
+                </>
+              )}
             </div>
           </div>
+          <details className="scene-key">
+            <summary>Open areas</summary>
+            <div>
+              {Object.entries(scene.colors).map(([name, color]) => (
+                <div key={name}>
+                  <i style={{ background: color }} />
+                  {name}
+                </div>
+              ))}
+              <p>Floor colours show use. Check access on site.</p>
+            </div>
+          </details>
           {state === "failed" || state === "unavailable" ? (
             <div className="scene-error" role="alert">
               {state === "failed" ? (

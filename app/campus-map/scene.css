@@ -324,3 +324,75 @@
 .scene-viewport[data-layer="interior"] ~ .scene-status .scene-hint {
   display: none;
 }
+
+.scene-key {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 2px 8px #183a3710;
+  border: 1px solid #d8e2df;
+  max-width: 192px;
+  font-size: 13px;
+}
+.scene-key summary {
+  padding: 8px 12px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.scene-key > div {
+  padding: 0 12px 12px;
+}
+.scene-key > div > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  text-transform: capitalize;
+  line-height: 1.8;
+}
+.scene-key i {
+  height: 13px;
+  width: 17px;
+  border-radius: 3px;
+}
+.scene-key p {
+  font-size: 12px;
+  margin-top: 7px;
+  color: #40615e;
+}
+.scene-key[open] {
+  z-index: 2;
+}
+@media (max-width: 760px) {
+  .scene-page header {
+    gap: 6px;
+  }
+  .scene-page header nav > * {
+    padding: 6px 7px;
+    font-size: 12px;
+  }
+  .scene-page h1 {
+    font-size: 14px;
+  }
+  .scene-key {
+    left: 8px;
+    bottom: 9px;
+  }
+  .scene-key summary {
+    font-size: 12px;
+    padding: 8px;
+  }
+  .scene-status {
+    left: auto;
+    right: 8px;
+    transform: none;
+    max-width: calc(100% - 119px);
+    text-align: center;
+  }
+}
+@media (max-width: 350px) {
+  .scene-page header h1 {
+    display: none;
+  }
+}

@@ -1,29 +1,53 @@
 {
+  "colors": {
+    "retail": "#eab9d4",
+    "dining": "#f7cea0",
+    "learning": "#b7d9ee",
+    "shared": "#b8dfd2",
+    "entrance": "#d5ebe5"
+  },
   "graph": "f68e372aef813427e9cad54ee3e76de118e1bb8a700eb67be4956baaaa156286",
-  "outline": "4c2563dcbb859cfa2206356dafd9e9ec5e8f93ba7df700e03601d61d713502b5",
+  "outline": "e13a670a9254091ca8c1df87bc1f63c0baf935a95778298e6ea1edb6360821a3",
+  "duplicateTargets": [
+    {
+      "floor": "1",
+      "number": "07-203",
+      "key": "rm-311-935a520f9690"
+    },
+    {
+      "floor": "1",
+      "number": "Native ramp lower approach",
+      "key": "landing:ramp:1587605:lower"
+    },
+    {
+      "floor": "1",
+      "number": "Native ramp upper landing",
+      "key": "landing:ramp:1622190:upper"
+    }
+  ],
   "floors": {
     "1": {
-      "hash": "2fa2509899931818893061e286e99990233ada7910863e570ac73e81776d3f36",
+      "hash": "23334e789e43a7fa98a55d8a94b076375a002d3206d519e1f8149df68ff7b060",
       "datum": -3.2808398950131235,
       "steps": true
     },
     "2": {
-      "hash": "1169d14f9358cbb5bae5fccd412e8f57372519e6ebe3b22d89880e294063caca",
+      "hash": "1eda1ab4518934530ebabddc71d3a5ed6186d04b01b15fa726f7cdb8dead9301",
       "datum": 14.435695538057743,
       "steps": false
     },
     "3": {
-      "hash": "213299a324477abff44b7d23d96970993368f2209533740e8b8cb8a6e68df645",
+      "hash": "bcef6951e8028dcccd2ccf2f46ebc42c24b9eba8638001bd16103bd28f2484af",
       "datum": 24.278215223097114,
       "steps": false
     },
     "4": {
-      "hash": "a242c3ffc536ef85539cab4fb8a2fd9d9a7173ba5eab22ba889ef7a28f2db8ae",
+      "hash": "ce35241ce585b4567808807216d3b71db2d83c6eea8d34bdfba80ff78926cef5",
       "datum": 34.120734908136484,
       "steps": false
     },
     "B": {
-      "hash": "713bc4e577ce00527044ee4e89dd79d57f483315b93378e2b3d75d780833782d",
+      "hash": "f82d03822c60f8b6f281136780e5167823414271aca3ec574ae673dce763cd68",
       "datum": -7.217847769028872,
       "steps": false
     }

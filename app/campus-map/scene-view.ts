@@ -96,6 +96,7 @@ export function createCampusView(
   };
   const mid = new THREE.Vector3();
   let reveal = false;
+  let plan = false;
   let fitScale = 1;
   let hovered = false;
   function drawText(text: string, x: number, y: number, major: boolean) {
@@ -112,7 +113,7 @@ export function createCampusView(
   }
   function paint() {
     if (!shell || disposed) return;
-    shown = !!active && camera.zoom >= fitScale * 1.5;
+    shown = !!active && (plan || camera.zoom >= fitScale * 1.5);
     shell.object.visible = !shown;
     if (active) active.object.visible = shown;
     const current = shown && active ? active : shell;
@@ -120,7 +121,7 @@ export function createCampusView(
     renderer.render(scene, camera);
     ctx.clearRect(0, 0, w, h);
     hits = [];
-    if (!shown || camera.zoom >= 7) {
+    if (!shown || camera.zoom >= Math.min(7, Math.min(w, h) / 80)) {
       for (const [n, x, y, z] of current.labels) {
         const point: Point = [x / 1000, y / 1000, z / 1000];
         const [a, b] = project(point);
@@ -204,6 +205,7 @@ export function createCampusView(
         new THREE.Vector3(650 * Math.sin(angle), 680, 650 * Math.cos(angle)),
       );
     controls.target.copy(mid);
+    controls.update();
     camera.lookAt(mid);
     camera.updateMatrixWorld();
     const screen = new THREE.Box3();
@@ -238,7 +240,13 @@ export function createCampusView(
     camera.top = h / 2;
     camera.bottom = -h / 2;
     camera.updateProjectionMatrix();
-    if (old && !shown && !journey && !reveal && camera.zoom < fitScale * 1.5)
+    if (
+      old &&
+      (!shown || (plan && camera.zoom <= fitScale * 1.01)) &&
+      !journey &&
+      !reveal &&
+      camera.zoom < fitScale * 1.5
+    )
       fit();
     change();
   }
@@ -416,6 +424,27 @@ export function createCampusView(
   notify("outline");
   load("campus");
   return {
+    setPlan(value: boolean) {
+      if (plan === value) return;
+      plan = value;
+      controls.enableRotate = !plan;
+      // OrbitControls uses a small polar epsilon to avoid its pole singularity.
+      controls.minPolarAngle = plan ? 1e-6 : 0.08;
+      controls.maxPolarAngle = plan ? 1e-6 : 1.2;
+      if (!shell) return;
+      if (camera.zoom <= fitScale * 1.01) {
+        fit();
+        return;
+      }
+      const offset = camera.position.clone().sub(controls.target);
+      const angles = new THREE.Spherical().setFromVector3(offset);
+      angles.phi = plan ? 1e-6 : 0.76;
+      camera.position
+        .copy(controls.target)
+        .add(offset.setFromSpherical(angles));
+      controls.update();
+      change();
+    },
     fit() {
       reveal = false;
       fit();

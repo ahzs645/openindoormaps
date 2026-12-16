@@ -34,6 +34,7 @@ export default function App() {
             path="/imports/revit/:importId"
             element={<RevitImportPage />}
           />
+          <Route path="/projects/campus/plan" element={<CampusScenePage />} />
           <Route path="/projects/campus/3d" element={<CampusScenePage />} />
           <Route path="/projects/campus" element={<CampusPage />} />
           <Route path="/projects/indoor" element={<IndoorProjectPage />} />

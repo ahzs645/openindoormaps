@@ -95,7 +95,10 @@ export function CampusViewer({
           </Link>
         )}
         {!onBack && hash !== null && (
-          <Link to={"/projects/campus/3d" + search}>3D map</Link>
+          <nav aria-label="Map view">
+            <Link to={"/projects/campus/plan" + search}>Simple 2D</Link>
+            <Link to={"/projects/campus/3d" + search}>3D map</Link>
+          </nav>
         )}
         <span>
           <b className="campus-wordmark">OpenIndoorMaps · </b>Campus model

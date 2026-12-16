@@ -32,6 +32,33 @@ projects the route onto each floor separately. It does not infer paths or public
 access from drawing gaps. The detailed viewer, authoring files, room records,
 selection polygons and native-height layers remain separate.
 
+### Simple 2D and shared floor areas
+
+Choose **Simple 2D** from the atlas or the 3D map, or open
+`#/projects/campus/plan`. It uses the same floor drawing and WebGL renderer
+as 3D with an overhead camera. **2D map** retains the original detailed SVG
+atlas. A trip stays active while switching between Simple 2D and 3D.
+
+**Open areas** explains the colours. The exporter uses room use to identify
+retail, dining, learning, shared and entrance spaces. It intersects each
+eligible record's drawing with its own level's stair-cut floor region. Where
+a region covers multiple places, each painted area takes only its own portion.
+Earlier patches and real holes are excluded. Neutral floor and coloured tiles
+share a height without covering each other. Public destinations with repeated
+numbers retain the identity of the stop used for that patch.
+
+These colours are approximate display aids. A named space can be open to the
+hall. An analytical shutter proposal belongs in Native areas, separate from
+physical doors, access restrictions and the central routes. Do not infer a
+closed room or operating hours from a colour. Missing or unsupported geometry
+should be investigated in Room review.
+
+At campus scale the exporter works from the roof down. At each height it
+keeps the footprint required to support higher tiers, removes hidden roof
+surfaces and extrudes the perimeter only to the next lower height. One
+facade colour is used throughout. This keeps setbacks and through-courtyards
+while avoiding overlapping walls.
+
 ### Refresh the public drawings
 
 Use the checked private export under **Export compact 3D floors** below. From
@@ -41,9 +68,9 @@ and the compact index digest. Keep that directory outside the Pages build.
 ```sh
 node --max-old-space-size=6200 --import tsx scripts/indoor/export-campus-scene.mjs \
   "$ROOT/data" "$FLOOR_SHA" app/campus-map/scene
-node --import tsx --test tests/unit/campus-scene.test.ts
+node --import tsx --test tests/unit/campus-scene.test.ts tests/unit/campus-drawing.test.ts
 npm run build:pages
-npm run test:pages -- --grep 'public 3D map'
+npm run test:pages -- --grep 'public 3D map|Simple 2D'
 ```
 
 Review the six drawing files, the public stop list and the drawing manifest
