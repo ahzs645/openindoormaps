@@ -1,3 +1,4 @@
+import { matchFloorDepth, resizeFloorBias } from "./campus-ribbon-depth";
 import { MercatorCoordinate, type CustomLayerInterface } from "maplibre-gl";
 import type { CampusOverlay } from "./campus-hallways";
 import * as THREE from "three";
@@ -61,21 +62,15 @@ export function nativeRampLayer(
   });
   const unreviewedPlanMaterial = planMaterial.clone();
   unreviewedPlanMaterial.color.set("#d3d6d4");
-  // Match the named floor cap's raster bias in precision-surface-layer.
-  // Without it the cap can cover these physically higher ribbons at a pitch.
-  // Keep depth testing for walls and leave every native height unchanged.
-  const floorBias = {
-    polygonOffset: true,
-    polygonOffsetFactor: -8,
-    polygonOffsetUnits: -8,
-  };
+  const floorScale = new THREE.Vector2();
   const routeMaterial = new THREE.MeshBasicMaterial({
-    ...(route && "campusChanges" in route ? floorBias : {}),
     color: route && "campusChanges" in route ? "#073BB9" : "#39b4f7",
     side: THREE.DoubleSide,
     depthTest: true,
     depthWrite: true,
   });
+  if (route && "campusChanges" in route)
+    matchFloorDepth(routeMaterial, floorScale);
   scene.add(new THREE.AmbientLight("#ffffff", 2.1));
   const light = new THREE.DirectionalLight("#ffffff", 1.5);
   light.position.set(-10, -10, 20);
@@ -263,12 +258,12 @@ export function nativeRampLayer(
         new THREE.Float32BufferAttribute(values, 3),
       );
       const mat = new THREE.MeshBasicMaterial({
-        ...floorBias,
         color,
         side: THREE.DoubleSide,
         depthTest: true,
         depthWrite: true,
       });
+      matchFloorDepth(mat, floorScale);
       const guides = new THREE.Mesh(geom, mat);
       guides.frustumCulled = false;
       guideMaterials.push(mat);
@@ -305,6 +300,11 @@ export function nativeRampLayer(
       planMaterial.transparent = opacity < 1;
       unreviewedPlanMaterial.opacity = opacity;
       unreviewedPlanMaterial.transparent = opacity < 1;
+      resizeFloorBias(
+        floorScale,
+        gl.drawingBufferWidth,
+        gl.drawingBufferHeight,
+      );
       camera.projectionMatrix
         .fromArray(args.defaultProjectionData.mainMatrix as number[])
         .multiply(transform);

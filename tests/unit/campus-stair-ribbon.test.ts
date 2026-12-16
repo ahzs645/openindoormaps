@@ -1,3 +1,9 @@
+import { MeshBasicMaterial, Vector2 } from "three";
+import {
+  matchFloorDepth,
+  resizeFloorBias,
+} from "../../app/indoor-project/campus-ribbon-depth";
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -86,4 +92,37 @@ test("Straight stretches keep their original geometry on both sides of a stepped
   ];
   assert.deepEqual(stairStrokeStations(flat), flat);
   assert.deepEqual(campusStairRibbon(flat), routeRibbonPositions(flat));
+});
+
+test("sloping guide and selected path respect the same cap depth at every pixel density", () => {
+  const line = new MeshBasicMaterial(),
+    guide = new MeshBasicMaterial();
+  const pixel = new Vector2();
+  for (const mat of [line, guide]) {
+    matchFloorDepth(mat, pixel);
+    assert.equal(mat.depthTest, true);
+    assert.equal(mat.depthWrite, true);
+    assert.equal(mat.polygonOffsetFactor, 0);
+    assert.equal(mat.polygonOffsetUnits, -8);
+    const shader = {
+      vertexShader: "#include <project_vertex>",
+      uniforms: {} as Record<string, { value: unknown }>,
+    };
+    mat.onBeforeCompile(
+      shader as Parameters<typeof mat.onBeforeCompile>[0],
+      {} as Parameters<typeof mat.onBeforeCompile>[1],
+    );
+    assert.equal(shader.uniforms.floorPixelScale.value, pixel);
+    assert.ok(shader.vertexShader.startsWith("uniform vec2 floorPixelScale;"));
+    assert.match(shader.vertexShader, /gl_Position.z -=/);
+  }
+  for (const ratio of [1, 1.5, 2, 3]) {
+    resizeFloorBias(pixel, 392 * ratio, 456 * ratio);
+    assert.equal(pixel.x, 16 / (392 * ratio));
+    assert.equal(pixel.y, 16 / (456 * ratio));
+  }
+  resizeFloorBias(pixel, 0, 0);
+  assert.ok([pixel.x, pixel.y].every(Number.isFinite));
+  line.dispose();
+  guide.dispose();
 });

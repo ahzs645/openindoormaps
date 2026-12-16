@@ -15,6 +15,19 @@ type FloorNames = {
   floors: readonly { levelIds: readonly number[]; name: string }[];
 };
 
+/** A pitched overview is still a flat drawing. Use the same surface as the
+ * floor for the route, its end markers and every unselected hallway. */
+export function showRouteHeights(
+  hasDetailedFloor: boolean,
+  mode: string,
+  nativeEnvelopes: boolean,
+) {
+  return (
+    hasDetailedFloor &&
+    (mode === "relative" || (mode === "3d" && nativeEnvelopes))
+  );
+}
+
 function normalizePlaceSearch(value: string) {
   return value.trim().toLowerCase().replaceAll(/\s+/g, " ");
 }

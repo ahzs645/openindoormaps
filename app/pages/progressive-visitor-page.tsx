@@ -59,6 +59,7 @@ import {
   progressivePlaceLabel,
   progressivePlaceScope,
   progressivePlaceSearchMatches,
+  showRouteHeights,
 } from "./progressive-instruction-preview";
 import { PublishedVisitorPlanLayer } from "~/indoor-project/published-visitor-plan-layer";
 import { emptyPreparedFloorSources } from "~/indoor-project/prepared-layer-lifetime";
@@ -716,6 +717,11 @@ export default function ProgressiveVisitorPage() {
     !!current?.display &&
     !!current.context &&
     (!planWanted || currentPlan?.status === "missing");
+  const physicalPaths = showRouteHeights(
+    showLegacyDetail,
+    mode,
+    !!client?.shell.display.nativeIndoorEnvelopes,
+  );
   useEffect(() => {
     if (!client || !selectedScope || !planWanted) return;
     const controller = new AbortController();
@@ -2112,12 +2118,7 @@ export default function ProgressiveVisitorPage() {
                       building={current.scope.building}
                       route={route}
                       excluded={excludedStairs}
-                      physical={
-                        mode !== "2d" &&
-                        (shell!.display.nativeIndoorEnvelopes ||
-                          mode === "relative") &&
-                        !!shownCurrent?.display
-                      }
+                      physical={physicalPaths}
                       datum={current.context?.floorDatumFeet}
                     />
                   )}
@@ -2134,10 +2135,7 @@ export default function ProgressiveVisitorPage() {
                     route={route}
                     levels={current.scope.levelIds}
                     three={mode !== "2d"}
-                    physicalHeights={
-                      shell!.display.nativeIndoorEnvelopes ||
-                      mode === "relative"
-                    }
+                    physicalHeights={physicalPaths}
                     datumFeet={
                       current.context?.floorDatumFeet ??
                       Math.min(

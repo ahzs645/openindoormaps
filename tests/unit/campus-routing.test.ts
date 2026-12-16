@@ -32,7 +32,10 @@ import type {
   IndoorRecord,
 } from "../../app/indoor-project/contract";
 import { geographicPoint } from "../../app/indoor-project/routing";
-import { progressiveInstructionPreview } from "../../app/pages/progressive-instruction-preview";
+import {
+  progressiveInstructionPreview,
+  showRouteHeights,
+} from "../../app/pages/progressive-instruction-preview";
 
 // Use the small compiled walking graph. No external project, published receipt
 // or network request is needed to exercise the native directions adapter.
@@ -950,5 +953,17 @@ test("switching networks cannot silently turn stair avoidance into ordinary walk
       before.save,
     );
     assert.equal(after.next, preferred);
+  }
+});
+
+test("central guides and the chosen trip change height only with the detailed floor", () => {
+  for (const native of [true, false]) {
+    for (const mode of ["2d", "3d", "relative"]) {
+      const sequence = [false, true, false].map((loaded) =>
+        showRouteHeights(loaded, mode, native),
+      );
+      const raised = mode === "relative" || (mode === "3d" && native);
+      assert.deepEqual(sequence, [false, raised, false]);
+    }
   }
 });
