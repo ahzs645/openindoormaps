@@ -56,6 +56,7 @@ OWNERS = {
     "1644499": "09",
     "1622190": "07/08",
     "1620957": "07/08",
+    "1949419": "07/08",
     "unbc-03-lift": "03",
     "unbc-04-lift": "04",
     "unbc-library-lift": "05",
@@ -285,6 +286,11 @@ def build(data, links, secondary, source):
                     levels=[la, lb],
                     buildings=[owner[a], owner[b]],
                     path=path,
+                    landingName={
+                        "1620957": "Curved steps",
+                        "1949419": "Side steps",
+                        "1644499": "West steps",
+                    }.get(t["id"]),
                 )
             )
         else:

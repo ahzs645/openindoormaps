@@ -106,6 +106,58 @@ export function coversLine(b: LabelBox, s: ScreenStroke) {
   );
 }
 
+/** Keep the badge touching its route end, clear of adjacent stair and ramp
+ * buttons even when the two stations project onto the same screen point. */
+export function placeEndpoint(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  width: number,
+  height: number,
+  blocked: LabelBox[],
+  strokes: readonly ScreenStroke[],
+) {
+  const candidate = (dx: number, dy: number) => ({
+    dx,
+    dy,
+    box: {
+      left: x + dx - 1,
+      right: x + dx + w + 1,
+      top: y + dy - 1,
+      bottom: y + dy + h + 1,
+    },
+  });
+  const inside = (b: LabelBox) =>
+    b.left >= 0 &&
+    b.right <= width &&
+    b.top >= 0 &&
+    b.bottom <= height &&
+    !roofLabelCollides(b, blocked);
+  const normal = candidate(-w / 2, -h * 0.82);
+  if (inside(normal.box)) return normal;
+  // Try the other sides of the endpoint first. If it coincides with a
+  // landing, a short leader can bridge the pin without hiding its arrow.
+  let fallback;
+  for (const gap of [0, 5, 11]) {
+    for (const [dx, dy] of [
+      [-w / 2, -h - gap],
+      [-w / 2, gap],
+      [gap, -h / 2],
+      [-w - gap, -h / 2],
+    ]) {
+      const choice = candidate(dx, dy);
+      if (!inside(choice.box)) continue;
+      const hits = strokes.some(
+        (line) => line.priority === 3 && coversLine(choice.box, line),
+      );
+      if (!hits) return choice;
+      fallback ??= choice;
+    }
+  }
+  return fallback ?? normal;
+}
+
 type Placement = {
   dx: number;
   dy: number;
@@ -151,7 +203,7 @@ export function placeCaption(
     [-10 - w, -9 - h],
     [10, 9],
     [-10 - w, 9],
-    ...[0, 0.25, 0.75, 1].flatMap((f) => [
+    ...[0, 0.25, 0.75, 1, 0.1, 0.9, 0.4, 0.6].flatMap((f) => [
       [-w * f, high],
       [-w * f, 12],
       // Tilted views sometimes leave a strip just two pixels farther
@@ -199,7 +251,8 @@ export function placeCaption(
 
 /** A short leader can reach an empty strip under a switchback.
  * Try this only when neither nearby placement fits. A leader can never
- * cross a different line, another label or a map control. */
+ * cross a different line, another label or a map control. As a last
+ * resort in navigation only, text may sit on an unselected guide. */
 export function placeWithLeader(
   x: number,
   y: number,
@@ -209,16 +262,21 @@ export function placeWithLeader(
   height: number,
   blocked: LabelBox[],
   strokes: readonly ScreenStroke[],
+  allowGuideOverlap = false,
 ): Placement | undefined {
   if (!(w > 0 && h > 0) || w + 6 > width) return;
-  const clear = (b: LabelBox) =>
+  const clear = (b: LabelBox, caption = false) =>
     b.left >= 0 &&
     b.top >= 0 &&
     b.right <= width &&
     b.bottom <= height &&
     !roofLabelCollides(b, blocked) &&
-    !strokes.some((s) => coversLine(b, s));
-  for (const gap of [16, 20, 24, 28, 32, 36]) {
+    !strokes.some(
+      (s) =>
+        (!caption || !allowGuideOverlap || s.priority === 3) &&
+        coversLine(b, s),
+    );
+  for (const gap of [16, 20, 24, 28, 32, 36, 40, 44, 48, 52]) {
     for (const below of [true, false]) {
       const sign = below ? 1 : -1;
       const end = y + sign * gap;
@@ -230,7 +288,7 @@ export function placeWithLeader(
       };
       if (!clear(stem)) continue;
       const dy = below ? gap : -gap - h;
-      for (const f of [0.5, 0.75, 0.25, 0.9, 0.1]) {
+      for (const f of [0.5, 0.75, 0.25, 0.9, 0.1, 0.6, 0.4, 0.8, 0.2]) {
         const dx = Math.max(3 - x, Math.min(-w * f, width - w - x - 3));
         if (dx > -5 || dx + w < 5) continue;
         const box = {
@@ -239,7 +297,15 @@ export function placeWithLeader(
           right: x + dx + w + 2,
           bottom: y + dy + h + 2,
         };
-        if (clear(box)) return { dx, dy, box, stem, rank: 0, hits: 0 };
+        if (clear(box, true))
+          return {
+            dx,
+            dy,
+            box,
+            stem,
+            rank: allowGuideOverlap ? 2 : 0,
+            hits: 0,
+          };
       }
     }
     for (const right of [true, false]) {
@@ -252,7 +318,7 @@ export function placeWithLeader(
       };
       if (!clear(stem)) continue;
       const dx = right ? gap : -w - gap;
-      for (const f of [0.5, 0.75, 0.25, 0.9, 0.1]) {
+      for (const f of [0.5, 0.75, 0.25, 0.9, 0.1, 0.6, 0.4, 0.8, 0.2]) {
         const dy = Math.max(3 - y, Math.min(-h * f, height - h - y - 3));
         if (dy > -4 || dy + h < 4) continue;
         const box = {
@@ -261,7 +327,15 @@ export function placeWithLeader(
           right: x + dx + w + 2,
           bottom: y + dy + h + 2,
         };
-        if (clear(box)) return { dx, dy, box, stem, rank: 0, hits: 0 };
+        if (clear(box, true))
+          return {
+            dx,
+            dy,
+            box,
+            stem,
+            rank: allowGuideOverlap ? 2 : 0,
+            hits: 0,
+          };
       }
     }
   }

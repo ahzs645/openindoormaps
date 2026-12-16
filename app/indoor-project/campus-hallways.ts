@@ -358,6 +358,7 @@ export function campusHallways(
           edgeIds: [rise.edgeId],
           levelId,
           riseMetres,
+          ...(rise.landingName ? { landingName: rise.landingName } : {}),
           ...landingText(
             rise.kind === "ramp" ? "Ramp" : "Steps",
             levelId,

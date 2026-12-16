@@ -6,6 +6,7 @@ import maplibregl, {
 } from "maplibre-gl";
 import {
   placeCaption,
+  placeEndpoint,
   placeWithLeader,
   projectStrokes,
   type MapPoint,
@@ -74,6 +75,18 @@ export function shortRiseIconLimits(
     if (diameter < 19) limits.set(pin.rise, diameter);
   }
   return limits;
+}
+
+/** Distinguish adjacent flights that share the same rise, direction and
+ * step count. The cue still supplies the count, movement and destination. */
+export function landingCaption(label: string, name?: unknown) {
+  if (typeof name !== "string" || !name.trim()) return label;
+  const title = name.trim();
+  return label.replace(/^(?:(\d+) )?[Ss]teps(?= · )/, (_, count) =>
+    count
+      ? count + " " + title.charAt(0).toLowerCase() + title.slice(1)
+      : title,
+  );
 }
 
 /** Shared visitor overlay. Project each landing at the same elevation as its
@@ -215,7 +228,9 @@ export function campusLandingLayer(
         const p = cue
           ? { ...f.properties, ...cue, compactLabel: cue.label }
           : f.properties;
-        const detail = p.detail;
+        const name = p.kind === "local-steps" ? p.landingName : undefined;
+        const label = landingCaption(p.label, name);
+        const detail = landingCaption(p.detail, name);
         const button = document.createElement("button");
         button.type = "button";
         button.className = "campus-landing";
@@ -225,7 +240,7 @@ export function campusLandingLayer(
         button.dataset.kind = p.kind;
         button.setAttribute("aria-label", detail.replace("\n", ". "));
         button.setAttribute("aria-expanded", "false");
-        button.title = p.label;
+        button.title = label;
         const icon = document.createElement("span");
         icon.className = "campus-landing-icon";
         icon.textContent =
@@ -267,8 +282,8 @@ export function campusLandingLayer(
               : undefined,
           xy: f.geometry.coordinates,
           z,
-          label: p.label,
-          compact: p.compactLabel,
+          label,
+          compact: landingCaption(p.compactLabel, name),
           detail,
           width: 0,
           height: 0,
@@ -321,12 +336,6 @@ export function campusLandingLayer(
         const { x, y } = point;
         end.label.style.left = x + "px";
         end.label.style.top = y + "px";
-        blocked.push({
-          left: x - 10,
-          right: x + 10,
-          top: y - 20,
-          bottom: y + 5,
-        });
       }
       if (endpoints.length === 2 && endpoints.every((e) => !e.label.hidden)) {
         const first = endpoints[0].label,
@@ -365,7 +374,12 @@ export function campusLandingLayer(
         const { x, y } = point;
         pin.button.style.left = x + "px";
         pin.button.style.top = y + "px";
-        const radius = journey || zoom >= 19 ? 9 : 5;
+        const radius =
+          journey && !pin.button.dataset.boarding && pin.button !== active
+            ? 4
+            : journey || zoom >= 19
+              ? 9
+              : 5;
         blocked.push({
           left: x - radius,
           right: x + radius,
@@ -383,6 +397,29 @@ export function campusLandingLayer(
               height,
             )
           : [];
+      for (const { label } of endpoints) {
+        if (label.hidden) continue;
+        const w = label.offsetWidth,
+          h = label.offsetHeight;
+        const { dx, dy, box } = placeEndpoint(
+          Number.parseFloat(label.style.left),
+          Number.parseFloat(label.style.top),
+          w,
+          h,
+          width,
+          height,
+          blocked,
+          projected,
+        );
+        label.style.transform = "translate(" + dx + "px," + dy + "px)";
+        const gap = Math.max(dx, dy, -dx - w, -dy - h);
+        if (gap > 0) {
+          label.dataset.stem =
+            dx > 0 ? "left" : dy > 0 ? "above" : dx < -w ? "right" : "below";
+          label.style.setProperty("--leader-length", gap + 2 + "px");
+        } else delete label.dataset.stem;
+        blocked.push(box);
+      }
       const limits = shortRiseIconLimits(visible);
       for (const { pin } of visible) {
         if (!pin.rise) continue;
@@ -415,13 +452,30 @@ export function campusLandingLayer(
       );
       for (const { pin, x, y } of visible) {
         const open = pin.button === active;
+        // Where several short rises share a landing, use the existing
+        // compact cue in browse mode. Full details stay on tap and on trips.
+        const crowded =
+          !open &&
+          !journey &&
+          !!pin.rise &&
+          visible.some(
+            (v) =>
+              v.pin.rise &&
+              v.pin.rise !== pin.rise &&
+              Math.abs(v.x - x) < 130 &&
+              Math.abs(v.y - y) < 70,
+          );
+        if (Object.hasOwn(pin.text.dataset, "compact") !== crowded) {
+          pin.text.toggleAttribute("data-compact", crowded);
+          pin.width = 0;
+        }
         const copy = open
           ? pin.detail
           : journey
             ? pin.button.dataset.boarding && zoom >= 16
               ? pin.label
               : ""
-            : zoom >= 19.75
+            : zoom >= 19.75 && !crowded
               ? pin.label
               : zoom >= 18.5
                 ? pin.compact
@@ -491,14 +545,29 @@ export function campusLandingLayer(
         }
 
         if (!position || position.rank >= 2) {
-          const led = (w: number, h: number) =>
-            placeWithLeader(x, y, w, h, width, height, blocked, projected);
-          const wide = led(pin.width, pin.height);
-          const clear = wide ?? (pin.narrow && led(pin.narrow.w, pin.narrow.h));
-          if (clear) {
-            position = clear;
-            narrow = !wide;
-          }
+          const tryLeader = (allowGuides = false) => {
+            const led = (w: number, h: number) =>
+              placeWithLeader(
+                x,
+                y,
+                w,
+                h,
+                width,
+                height,
+                blocked,
+                projected,
+                allowGuides,
+              );
+            const wide = led(pin.width, pin.height);
+            const clear =
+              wide ?? (pin.narrow && led(pin.narrow.w, pin.narrow.h));
+            if (clear) {
+              position = clear;
+              narrow = !wide;
+            }
+          };
+          tryLeader();
+          if (journey && (!position || position.rank === 3)) tryLeader(true);
         }
         pin.text.toggleAttribute("data-narrow", narrow);
         const leader = position?.stem;

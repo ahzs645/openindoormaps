@@ -15,7 +15,7 @@ import network from "../../app/campus-map/network.json";
 import type { CentralData } from "../../app/campus-map/solve";
 import { routeRibbonPositions } from "../../app/indoor-project/route-ribbon";
 const db = network as unknown as CentralData;
-test("3D steps preserve all native centre stations, both ways, on all five walking links", () => {
+test("3D steps preserve all native centre stations, both ways, on all six walking links", () => {
   let count = 0;
   for (const edge of db.e.filter(
     (e) => e.k === "stairs" || e.k === "local-steps",
@@ -77,11 +77,19 @@ test("3D steps preserve all native centre stations, both ways, on all five walki
       assert.ok(Math.abs(atTop[1] - last[1]) < 0.145);
       assert.ok(Math.abs(atTop[1] - points.at(-1)![1]) > 0.5);
     }
+    if (name === "1949419") {
+      assert.equal(points.length, 7);
+      for (const [i, p] of points.entries()) {
+        assert.ok(Math.abs(p[2] - i / 6) < 0.0001);
+        if (i) assert.ok(p[0] < points[i - 1][0] && p[1] < points[i - 1][1]);
+      }
+      assert.equal(new Set(guide.map((p) => p[2])).size, 7);
+    }
     if (name === "1696006")
       assert.equal(mesh.length - routeRibbonPositions(points).length, 24 * 18);
     count++;
   }
-  assert.equal(count, 5);
+  assert.equal(count, 6);
 });
 test("Straight stretches keep their original geometry on both sides of a stepped flight", () => {
   assert.deepEqual(stairStrokeStations([]), []);

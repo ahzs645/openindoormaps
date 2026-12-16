@@ -473,11 +473,17 @@ test("avoid stairs uses the curved ramp and lift, while strict refuses the lower
   );
   const off = ["1587605", "1588220", "1586431", "1622190"];
   assert.deepEqual(
+    trip("04-126", "04-258", "walk", [...off, "1620957"]).changes.map(
+      (c) => c.id,
+    ),
+    ["1949419", "unbc-tea-lab-lift"],
+  );
+  assert.deepEqual(
     trip("04-126", "04-258", "walk", off).changes.map((c) => c.id),
     ["1620957", "unbc-tea-lab-lift"],
   );
   assert.match(
-    refusal("04-126", "04-258", "walk", [...off, "1620957"]),
+    refusal("04-126", "04-258", "walk", [...off, "1620957", "1949419"]),
     /closures/,
   );
 });
@@ -537,7 +543,15 @@ test("Building 08 west stair stays on Floor 1 and the ramp is a separate alterna
       off = trip(a, b, "walk", ["1620957"]);
     close(w.metres, 33.319, 0.001);
     close(alt.metres, 45.95, 0.001);
-    close(off.metres, alt.metres, 0.0001);
+    close(off.metres, 41.065_882_02, 0.0001);
+    for (const id of ["1949419", "1948987"]) {
+      const reroute = trip(a, b, "walk", ["1620957", id]);
+      close(reroute.metres, alt.metres, 0.0001);
+      assert.deepEqual(
+        reroute.changes.map((c) => c.id),
+        ["1622190"],
+      );
+    }
     assert.deepEqual(
       w.changes.map((c) => c.id),
       ["1620957"],
@@ -548,10 +562,42 @@ test("Building 08 west stair stays on Floor 1 and the ramp is a separate alterna
     );
     assert.deepEqual(
       off.changes.map((c) => c.id),
-      ["1622190"],
+      ["1949419"],
     );
     assert.match(alt.warnings.join(" "), /9\.52%.*1195 mm.*4\.30 mm/);
     assert.match(w.warnings.join(" "), /six curved steps/);
+    assert.match(refusal(a, b, "strict"), /conservative/);
+  }
+});
+
+test("Building 09 to 08-S101 uses the side entrance or two ramps on Floor 1", () => {
+  for (const reverse of [false, true]) {
+    const a = reverse ? "08-S101" : "09-201",
+      b = reverse ? "09-201" : "08-S101";
+    const w = trip(a, b),
+      r = trip(a, b, "nosteps");
+    close(w.metres, 25.844_27, 0.0001);
+    close(r.metres, 63.1556, 0.0001);
+    assert.deepEqual(
+      w.changes.map((c) => c.id),
+      reverse ? ["1949419", "1644499"] : ["1644499", "1949419"],
+    );
+    assert.deepEqual(
+      r.changes.map((c) => c.id),
+      reverse ? ["1622190", "1643796"] : ["1643796", "1622190"],
+    );
+    assert.ok(
+      w.changes.every((c) => c.steps === 6 && c.rise === (reverse ? -1 : 1)),
+    );
+    assert.match(w.warnings.join(" "), /1948987/);
+    for (const item of [w, r]) assert.match(item.warnings.join(" "), /50 mm/);
+    assert.doesNotMatch(r.warnings.join(" "), /1948987/);
+    for (const id of ["1948987", "1949419"]) {
+      const detour = trip(a, b, "walk", [id]);
+      assert.ok(detour.changes.some((c) => c.id === "1620957"));
+      close(detour.metres, 33.926_04, 0.0001);
+    }
+    assert.match(refusal(a, b, "walk", ["1951047"]), /closures/);
     assert.match(refusal(a, b, "strict"), /conservative/);
   }
 });
@@ -670,7 +716,7 @@ test("every visible corridor, short rise and landing aligns with its exact routi
       }
     }
   }
-  assert.equal(rises, 7);
+  assert.equal(rises, 8);
   assert.ok(pins > 0);
 });
 

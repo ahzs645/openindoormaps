@@ -78,7 +78,7 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
     });
   }
   const closedDoor=(tag,o)=>tag!=null&&o.closed?.length&&
-    (o.closed.includes(String(tag))||o.closed.includes(tag));
+    o.closed.some(id=>id!=null&&String(id)===String(tag));
   function permitted(e,o){
     if(closedDoor(e.door,o)||closedDoor(e.gateEnd,o))return false;
     // A single alternate entry serves the theatre support room. Opening
@@ -96,11 +96,11 @@ function createPlanner(db,entries=null,alternateNumbers=[]) {
     if((o.mode==='nosteps'||o.mode==='strict') && (e.k==='local-steps'||e.k==='stairs'||e.k==='sill'))return false;
     if(e.flags){
       if(o.mode==='strict' && e.flags.some(f=>['low','shutter','03-1101'].includes(f)))return false;
-      if(o.closed&&e.flags.some(f=>o.closed.includes(f)))return false;
+      if(o.closed&&e.flags.some(f=>closedDoor(f,o)))return false;
     }
     if(e.change!=null){
       const h=T[e.change];
-      if(o.closed&&(o.closed.includes(h.k)||o.closed.includes(h.id)))return false;
+      if(closedDoor(h.k,o)||closedDoor(h.id,o))return false;
       if(o.skipUncertain&&h.uncertain)return false;
       if(o.mode==='strict'&&(h.uncertain||(h.k==='ramp'&&((h.maxGrade??100)>100/12||(h.gap||0)>2||(h.width||0)<.9))))return false;
     }

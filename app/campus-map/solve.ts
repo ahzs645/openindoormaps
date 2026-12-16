@@ -352,6 +352,10 @@ export function makeCentralSolver(db: CentralData) {
           warnings.add(
             "Check both landings on the six curved steps into Building 08. The ramp is beside the stairs.",
           );
+        if (h.id === "1949419")
+          warnings.add(
+            "Check that door 1948987 opens at the foot of the six side steps into 08-S101. Both landings are on Floor 1.",
+          );
         if (h.id === "1644499")
           warnings.add(
             "Check the west steps and both landings in Building 09.",

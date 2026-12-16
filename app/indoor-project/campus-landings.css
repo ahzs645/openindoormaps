@@ -101,6 +101,8 @@
   display: none;
 }
 .campus-endpoint {
+  --leader-inset: 50%;
+  --landing: #0b544d;
   position: absolute;
   transform: translate(-50%, -82%);
   min-width: 20px;
@@ -108,7 +110,7 @@
   padding: 2px 4px;
   border: 2px solid white;
   color: white;
-  background: #0b544d;
+  background: var(--landing);
   box-shadow: 0 1px 3px #132c4055;
   font:
     700 12px/1.1 system-ui,
@@ -118,7 +120,7 @@
   pointer-events: none;
 }
 .campus-endpoint[data-endpoint="B"] {
-  background: #8e3552;
+  --landing: #8e3552;
 }
 .campus-landings[data-trip="true"]
   .campus-landing:not([data-boarding]):not([aria-expanded="true"])
@@ -209,31 +211,43 @@
   max-width: 120px;
   white-space: pre-line;
 }
-.campus-landing-text[data-stem]::before {
+:is(.campus-landing-text, .campus-endpoint)[data-stem]::before {
   content: "";
   position: absolute;
   background-color: var(--landing);
   pointer-events: none;
 }
-.campus-landing-text:is([data-stem="above"], [data-stem="below"])::before {
+:is(.campus-landing-text, .campus-endpoint):is(
+    [data-stem="above"],
+    [data-stem="below"]
+  )::before {
   left: var(--leader-inset);
   height: var(--leader-length);
   width: 1px;
 }
-.campus-landing-text:is([data-stem="left"], [data-stem="right"])::before {
+:is(.campus-landing-text, .campus-endpoint):is(
+    [data-stem="left"],
+    [data-stem="right"]
+  )::before {
   top: var(--leader-inset);
   width: var(--leader-length);
   height: 1px;
 }
-.campus-landing-text[data-stem="above"]::before {
+:is(.campus-landing-text, .campus-endpoint)[data-stem="above"]::before {
   bottom: 100%;
 }
-.campus-landing-text[data-stem="below"]::before {
+:is(.campus-landing-text, .campus-endpoint)[data-stem="below"]::before {
   top: 100%;
 }
-.campus-landing-text[data-stem="left"]::before {
+:is(.campus-landing-text, .campus-endpoint)[data-stem="left"]::before {
   right: 100%;
 }
-.campus-landing-text[data-stem="right"]::before {
+:is(.campus-landing-text, .campus-endpoint)[data-stem="right"]::before {
   left: 100%;
+}
+
+.campus-landing-text[data-compact][data-narrow] {
+  max-width: 78px;
+  padding: 2px 3px;
+  line-height: 1.1;
 }

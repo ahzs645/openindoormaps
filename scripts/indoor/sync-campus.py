@@ -241,7 +241,7 @@ def build_option(graph,viewer,sourcefile,checks,project):
             row['hallNotice']=bykey[row['key']]['note']
     transfers=[select(h,'k id name steps up uncertain width maxGrade gap') if allowed(h) and h.get('service')=='Campus through' else {} for h in g['t']]
     data=dict(source=source,graph=sha(src),v=g['v'],e=clean,t=transfers,reference=g['reference'],places=places,levels=levels,buildings=[names.get(i,'') for i in range(len(g['v']))])
-    check(len(shifts)==52 and len(places)==1867 and len({p['key']for p in places})==len(places),'Review revised input')
+    check(len(shifts)==53 and len(places)==1867 and len({p['key']for p in places})==len(places),'Review revised input')
     dump(output/'network.json',data)
     dump(output/'stops.json',[p['key'] for p in places if p['d'] and p['n']!='04-445'])
     # A bundled example is a pair of existing ordinary destinations.

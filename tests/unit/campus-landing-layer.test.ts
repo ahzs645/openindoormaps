@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { shortRiseIconLimits } from "../../app/indoor-project/campus-landing-layer";
+import {
+  landingCaption,
+  shortRiseIconLimits,
+} from "../../app/indoor-project/campus-landing-layer";
 
 test("short-rise markers keep a visible run without resizing isolated landings", () => {
   const point = (x: number, y: number, rise?: string) => ({
@@ -36,6 +39,7 @@ test("short-rise markers keep a visible run without resizing isolated landings",
 import {
   projectStrokes,
   coversLine,
+  placeEndpoint,
   placeCaption,
   placeWithLeader,
   type Stroke,
@@ -252,4 +256,136 @@ test("a side leader can clear a sloping outbound route and the map toolbar", () 
   const stem = free.stem;
   assert(path.every((s) => !coversLine(free.box, s) && !coversLine(stem, s)));
   assert(free.box.right <= 339);
+});
+
+import { journeyLabel } from "../../app/indoor-project/campus-itinerary";
+import type { CentralRoute } from "../../app/indoor-project/central-routing";
+
+test("adjacent local flights keep distinct names and both directions on Floor 1", () => {
+  for (const [id, name, lower, upper] of [
+    ["1949419", "Side steps", 311, 1_487_816],
+    ["1620957", "Curved steps", 311, 1_487_816],
+    ["1644499", "West steps", 1_450_417, 311],
+  ] as const) {
+    for (const [from, to, rise, direction] of [
+      [lower, upper, 1, "Up"],
+      [upper, lower, -1, "Down"],
+    ] as const) {
+      const route = {
+        campusChanges: [
+          {
+            id,
+            name,
+            from,
+            to,
+            steps: 6,
+            kind: "local-steps",
+            rise,
+            fromBuilding: "08",
+            uncertain: false,
+          },
+        ],
+      } as CentralRoute;
+      const boarding = journeyLabel(route, id, from);
+      assert(boarding);
+      assert.equal(journeyLabel(route, id, to), undefined);
+      const short = direction + " 1 m";
+      const movement = short + " on Floor 1";
+      assert.equal(
+        landingCaption("Steps · " + short, name),
+        name + " · " + short,
+      );
+      assert.equal(
+        landingCaption("Steps · " + movement, name),
+        name + " · " + movement,
+      );
+      assert.equal(
+        landingCaption(boarding.label, name),
+        "6 " + name.toLowerCase() + " · " + movement,
+      );
+      assert.equal(
+        landingCaption(boarding.detail, name),
+        "6 " + name.toLowerCase() + " · Stay on Floor 1\n" + movement,
+      );
+    }
+  }
+  for (const name of [undefined, null, false, 7, "", "   "])
+    assert.equal(landingCaption("6 steps · Up 1 m", name), "6 steps · Up 1 m");
+  assert.equal(landingCaption("Ramp · Up 1 m", "Side steps"), "Ramp · Up 1 m");
+});
+
+test("the start badge clears a short flight even when a tilted camera projects the upper pin onto it", () => {
+  const origin = [53, 203] as const;
+  const normal = placeEndpoint(...origin, 20, 21, 392, 457, [], []);
+  assert.equal(normal.dy, -21 * 0.82);
+  for (const [x, y] of [
+    [55, 214],
+    [53, 203],
+    [48, 192],
+  ]) {
+    const icon = { left: x - 10, right: x + 10, top: y - 10, bottom: y + 10 };
+    const leg = px(x, y, x + 36, y + 17, 3);
+    const { box } = placeEndpoint(...origin, 20, 21, 392, 457, [icon], [leg]);
+    assert(
+      box.right <= icon.left ||
+        box.left >= icon.right ||
+        box.bottom <= icon.top ||
+        box.top >= icon.bottom,
+    );
+    assert(!coversLine(box, leg));
+    assert(
+      box.left >= 0 && box.top >= 0 && box.right <= 392 && box.bottom <= 457,
+    );
+  }
+});
+
+test("a phone keeps the boarding captions clear of both selected flights", () => {
+  for (const [a, b] of [
+    [
+      [90, 231],
+      [243, 254],
+    ],
+    [
+      [55, 214],
+      [223, 246],
+    ],
+  ] as const) {
+    const flight = [
+      px(55, 214, 90, 231, 3),
+      px(90, 231, 128, 272, 3),
+      px(128, 272, 223, 246, 3),
+      px(223, 246, 243, 254, 3),
+      px(243, 254, 351, 231, 3),
+    ];
+    const keep = [
+      { left: 340, right: 392, top: 0, bottom: 178 },
+      ...[
+        [55, 214],
+        [90, 231],
+        [223, 246],
+        [243, 254],
+      ].map(([x, y]) => ({
+        left: x - 10,
+        right: x + 10,
+        top: y - 10,
+        bottom: y + 10,
+      })),
+    ];
+    for (const [x, y] of [a, b]) {
+      const trial = placeCaption(x, y, 94, 48, 392, 457, keep, false, flight);
+      const usable =
+        trial && trial.rank === 0
+          ? trial
+          : placeWithLeader(x, y, 94, 48, 392, 457, keep, flight, true);
+      assert(usable);
+      assert(
+        flight.every(
+          (s) =>
+            !coversLine(usable.box, s) &&
+            (!usable.stem || !coversLine(usable.stem, s)),
+        ),
+      );
+      keep.push(usable.box);
+    }
+  }
 });

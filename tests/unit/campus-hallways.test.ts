@@ -160,7 +160,7 @@ test("the 04 ramp, five steps and next staircase have separate scopes and exclus
   assert.ok(landings(view(one, "04"), "1588220"));
 });
 
-test("all seven short changes draw only on the grouped first floor, including Building 09", () => {
+test("all eight short changes draw only on the grouped first floor, including Building 09", () => {
   const rises = view(one).paths.filter((p) => p.properties?.connectorId);
   assert.deepEqual(
     rises.map((p) => p.properties?.connectorId).sort(),
@@ -172,6 +172,7 @@ test("all seven short changes draw only on the grouped first floor, including Bu
       "1622190",
       "1643796",
       "1644499",
+      "1949419",
     ].sort(),
   );
   for (const id of ["1643796", "1644499"]) {
@@ -193,8 +194,8 @@ test("each short rise has signed endpoint labels consistent with the physical le
   const combined = view(one);
   const levels = [1_450_417, 311, 1_487_816];
   const shortPins = combined.pins.filter((p) => p.properties?.sameFloor);
-  assert.equal(shortPins.length, 14);
-  assert.equal(new Set(shortPins.map((p) => p.id)).size, 14);
+  assert.equal(shortPins.length, 16);
+  assert.equal(new Set(shortPins.map((p) => p.id)).size, 16);
   for (const path of combined.paths.filter((f) => f.properties?.connectorId)) {
     const p = path.properties!;
     const pair = shortPins.filter(
@@ -203,6 +204,12 @@ test("each short rise has signed endpoint labels consistent with the physical le
     assert.equal(pair.length, 2);
     for (const pin of pair) {
       const q = pin.properties!;
+      const names = new Map([
+        ["1949419", "Side steps"],
+        ["1620957", "Curved steps"],
+        ["1644499", "West steps"],
+      ]);
+      assert.equal(q.landingName, names.get(q.connectorId));
       const here = levels.indexOf(q.levelId);
       const there = levels.indexOf(q.toLevelId);
       assert.notEqual(here, -1);
@@ -236,11 +243,12 @@ test("each short rise has signed endpoint labels consistent with the physical le
   }
 });
 
-test("west 08 shows the curved steps and switchback ramp as separate walking paths on Floor 1", () => {
+test("west 08 shows both stairs and the switchback ramp as separate walking paths on Floor 1", () => {
   const grouped = view(one);
-  const closed = view(one, "all", [1_620_957]);
+  const closed = view(one, "all", [1_620_957, 1_949_419]);
   for (const [id, kind, approach, exit] of [
     ["1620957", "local-steps", 6684, 6686],
+    ["1949419", "local-steps", 6689, 6691],
     ["1622190", "ramp", 625, 1952],
   ] as const) {
     const line = grouped.paths.find((f) => f.properties?.connectorId === id);
@@ -248,15 +256,20 @@ test("west 08 shows the curved steps and switchback ramp as separate walking pat
     assert.equal(line.properties?.kind, kind);
     assert.equal(line.properties?.role, "trunk");
     const [lower, upper] =
-      kind === "local-steps"
+      id === "1949419"
         ? [
-            [61.959_33, 452.4],
-            [61.959_33, 459.8],
+            [82.363_71, 466.346_86],
+            [75.792_81, 470.140_58],
           ]
-        : [
-            [48.2421, 461.5],
-            [55.5, 466.5],
-          ];
+        : kind === "local-steps"
+          ? [
+              [61.959_33, 452.4],
+              [61.959_33, 459.8],
+            ]
+          : [
+              [48.2421, 461.5],
+              [55.5, 466.5],
+            ];
     assert.deepEqual(
       line.geometry.coordinates[0],
       geographicPoint(data, lower),
@@ -318,6 +331,20 @@ test("west 08 shows the curved steps and switchback ramp as separate walking pat
       kind === "ramp" ? 2 : 0,
     );
   }
+  for (const [active, inactive] of [
+    [1_620_957, 1_949_419],
+    [1_949_419, 1_620_957],
+  ]) {
+    const filtered = view(one, "all", [inactive]);
+    assert.ok(
+      filtered.paths.some((f) => f.properties?.connectorId === String(active)),
+    );
+    assert.ok(
+      ![...filtered.paths, ...filtered.pins].some(
+        (f) => f.properties?.connectorId === String(inactive),
+      ),
+    );
+  }
   // Both legs of the promoted footway and its upper corridor are solid.
   assert.equal(
     grouped.paths.find((f) => f.id === 2100)?.properties?.role,
@@ -326,9 +353,7 @@ test("west 08 shows the curved steps and switchback ramp as separate walking pat
   for (const floor of [one, two, three, four]) {
     const { paths, pins } = view(floor);
     assert.ok(
-      ![...paths, ...pins].some((f) =>
-        ["1949419", "1982431"].includes(f.properties?.connectorId),
-      ),
+      ![...paths, ...pins].some((f) => f.properties?.connectorId === "1982431"),
     );
   }
 });
