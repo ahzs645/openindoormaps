@@ -118,3 +118,28 @@ python3 -B scripts/indoor/test_campus_stair_heights.py "$DEV/graph/publish.json"
 The first check runs [the synchronizer](../scripts/indoor/sync-campus.py) in a temporary directory and compares eight generated assets. The [stair checks](../scripts/indoor/campus_stair_heights.md) cover measured geometry and landing joins. Keep the graph, viewer, source identity and door evidence together. A different project must pass its own import and validation.
 
 The [hallway extension](../scripts/indoor/hallway-extension/README.md), [centreline](../scripts/indoor/centreline/README.md) and [connectivity](../scripts/indoor/completion/README.md) scripts replay earlier studies against their own inputs. Use the matching plan toolkit for the December graph, door studies and sign intake. Earlier reports describe the networks at the time of each study.
+
+## Building outlines and drawing detail
+
+In **3D rooms**, choose all buildings, enable room reveal and zoom out. The viewer joins measured floor profiles by logical storey and uses their silhouettes at campus scale. A height increment of 3.5 m and the tints indicate storey order. They are schematic. A progressive floor without whole-campus profiles uses its own verified slab boundaries. Missing profiles keep the flat overview. The building shapes collapse at zoom 17–18. Detailed room fills appear across zoom 17.5–18.5, followed by wall detail. The viewer reuses the selected floor and route.
+
+The simplified renderer groups numeric cells into a single cap when the prepared perimeter and the cells agree. It can trim shallow outward jogs up to 0.35 ft over spans up to 6 ft, subject to a 0.5% area limit, nearby door and neighbour checks. It skips holes, multi-part blocks, exact or residual cells and ambiguous geometry. The original shapes remain available for picking, the 2D floor, relative heights and route calculations. Smaller meshes reduce drawing work. They do not reduce the size of the source files.
+
+## Private visitor web setup
+
+The public Pages build continues to accept a local viewer ZIP. A separately hosted progressive visitor can start in 3D and load the selected floor on demand. Use a private origin with access checks on every path, including static assets and all data files. Anyone who can open the visitor site can download the files it serves. An unlisted link offers no access control.
+
+With a current checked private delivery tree and its exact visitor JSON, generate the optional measurement file outside the repository. Use the existing progressive manifest in the delivery tree. In this example `ROOT` points at a staging directory with `data/unbc`, `data/unbc-plans`, `data/unbc-routing` and `data/unbc-full`. Keep staging and build output separate.
+
+```sh
+DETAIL_SHA=$(node --max-old-space-size=5400 --import tsx scripts/indoor/visitor-3d-details.ts \
+  "$VISITOR_JSON" "$ROOT/data/unbc/manifest.json" "$ROOT/data/visitor-3d")
+SITE_DEMOS=indoor PAGES_BASE_PATH=/ VITE_UNBC_CENTRAL_BUNDLE=1 VITE_UNBC_PROGRESSIVE=1 \
+  VITE_VISITOR_3D_SHA256="$DETAIL_SHA" npm run build:pages
+```
+
+Merge the built app with its matching private data for staging. Serve from the root of the private origin. Keep .gz, .part and .bin assets byte-exact. HTTP compression can be used for regular HTML, JavaScript, JSON and CSS. Follow the repository publication and restore checks before a release.
+
+An example link for a fresh browser is `/#/projects/visitor?manifest=%2Fdata%2Funbc%2Fmanifest.json&central=walk&view=3d&theatres=solid&paths=0`. Add `&from=rm-1487816-800e4ffde566&to=rm-1487816-1949cc41e164` to preselect the Floor 1 example. Choose **Get directions** to check the 30.1 m result. Select **Fit campus** to see the buildings again.
+
+The optional drawing contains native slab profiles, internal seating flights screened against enabled routes, and door evidence for theatre insets. Its hash is fixed at build time. The viewer checks the project and manifest revision before drawing. The worker receives its original routing data. When the file is missing or differs, the viewer falls back to the prepared floor and omits the optional controls. The normal public build has no file configured.

@@ -92,6 +92,7 @@ test("a loading floor scope empties every prepared drawing source, including per
     "project-exposed-walls",
     "project-selection-areas",
     "project-overview-floor",
+    "project-overview-shells",
   ])
     assert(emptied.includes(id), id);
   for (const id of PREPARED_FLOOR_SOURCE_IDS)

@@ -1,4 +1,8 @@
 import {
+  decodeVisitorDetails,
+  type VisitorDetails,
+} from "../indoor-project/visitor-3d-details";
+import {
   selectTrip,
   type PausedTrip,
 } from "../indoor-project/campus-selection";
@@ -229,6 +233,9 @@ function DetailedLayers({
   current,
   relative,
   three,
+  theatreSteps,
+  drawing,
+  onTheatresAvailable,
   selected,
   onPick,
 }: {
@@ -237,6 +244,9 @@ function DetailedLayers({
   current: VisitorScopeView;
   relative: boolean;
   three: boolean;
+  theatreSteps: boolean;
+  drawing?: VisitorDetails;
+  onTheatresAvailable: (visible: boolean) => void;
   selected: string;
   onPick: (key: string) => void;
 }) {
@@ -272,8 +282,23 @@ function DetailedLayers({
       walls: [],
       issues: [],
       report: shell.report,
+      // This short-lived object belongs only to the display layer. Routing
+      // continues to use the original, separately verified route data.
+      ...(drawing && three && !relative
+        ? {
+            walkingSupport: drawing.walkingSupport,
+            stairDisplay: {
+              generator: "reviter/native-stair-display-1" as const,
+              version: 1 as const,
+              sourceModelSha256: shell.source.modelSha256,
+              flights: [],
+              sourceFlights: drawing.seating,
+            },
+            doors: drawing.doors,
+          }
+        : {}),
     }),
-    [shell, display, current.context],
+    [shell, display, current.context, drawing, three, relative],
   );
   const context = useMemo(
     () => ({
@@ -317,6 +342,8 @@ function DetailedLayers({
         circulationOnly={false}
         network={false}
         roomThree={three}
+        showTheatreSteps={theatreSteps}
+        onTheatresAvailable={onTheatresAvailable}
         relativeHeights={relative}
         showPillars
         showPassThroughPlaces={false}
@@ -436,7 +463,49 @@ export default function ProgressiveVisitorPage() {
   // chosen floor). Its checked 2D plan loads without waiting for a zoom.
   const [shownScope, setShownScope] = useState("");
   const [locked, setLocked] = useState(loadBuildingOverview);
-  const [mode, setMode] = useState("2d");
+  const [mode, setMode] = useState(() =>
+    params.get("view") === "3d" ? "3d" : "2d",
+  );
+  const [theatreSteps, setTheatreSteps] = useState(
+    () => params.get("theatres") !== "solid",
+  );
+  const [theatresAvailable, setTheatresAvailable] = useState(false);
+  const [drawing, setDrawing] = useState<VisitorDetails>();
+  const [drawingError, setDrawingError] = useState(false);
+  const wantsDrawing = mode === "3d" && !locked;
+  useEffect(() => {
+    const hash = import.meta.env.VITE_VISITOR_3D_SHA256 as string | undefined;
+    if (
+      !hash ||
+      !/^[a-f0-9]{64}$/.test(hash) ||
+      !client ||
+      !wantsDrawing ||
+      client.offlineOnly ||
+      drawing?.revisionSha256 === client.manifest.revisionSha256
+    )
+      return;
+    const controller = new AbortController();
+    setDrawingError(false);
+    void (async () => {
+      const response = await fetch(
+        import.meta.env.BASE_URL + "data/visitor-3d/" + hash + ".json",
+        {
+          signal: controller.signal,
+          mode: "same-origin",
+        },
+      );
+      if (!response.ok) throw new Error("Missing visitor drawing");
+      const checked = await decodeVisitorDetails(
+        new Uint8Array(await response.arrayBuffer()),
+        hash,
+        client.manifest,
+      );
+      if (!controller.signal.aborted) setDrawing(checked);
+    })().catch(() => {
+      if (!controller.signal.aborted) setDrawingError(true);
+    });
+    return () => controller.abort();
+  }, [client, wantsDrawing, drawing]);
   const [planState, setPlanState] = useState<PlanState>();
   const [planRetry, setPlanRetry] = useState(0);
   const [mapChoices, setMapChoices] = useState<string[]>([]);
@@ -471,7 +540,9 @@ export default function ProgressiveVisitorPage() {
   const startRef = useRef<HTMLSelectElement>(null);
   const endRef = useRef<HTMLSelectElement>(null);
   const [profile, setProfile] = useState<"public" | "accessible">("public");
-  const [showGuides, setShowGuides] = useState(true);
+  const [showGuides, setShowGuides] = useState(
+    () => params.get("paths") !== "0",
+  );
   const [central, setCentral] = useState(() =>
     centralProfileFromSearch(routeSearch()),
   );
@@ -784,7 +855,7 @@ export default function ProgressiveVisitorPage() {
   // floor in current, and do not restart its worker on threshold crossings.
   const requestDetail =
     !locked &&
-    (detail || requestedDetailScope === scopeKey) &&
+    (detail || mode !== "2d" || requestedDetailScope === scopeKey) &&
     (!planWanted || currentPlan?.status === "missing");
   const currentScopeFailure =
     scopeFailure?.scopeKey === scopeKey && scopeFailure.detail === requestDetail
@@ -1593,6 +1664,12 @@ export default function ProgressiveVisitorPage() {
           )}
         </div>
       )}
+      {drawingError && wantsDrawing && (
+        <p role="status">
+          Extra 3D details could not be verified. Showing the checked floor
+          only.
+        </p>
+      )}
       {storageError && (
         <p role="status">Offline storage is unavailable: {storageError}</p>
       )}
@@ -1652,6 +1729,21 @@ export default function ProgressiveVisitorPage() {
                 <option value="relative">Native heights 3D</option>
               </select>
             </label>
+            {mode === "3d" && theatresAvailable && (
+              <label>
+                Theatres
+                <select
+                  aria-label="Theatre display"
+                  value={theatreSteps ? "steps" : "solid"}
+                  onChange={(event) =>
+                    setTheatreSteps(event.currentTarget.value === "steps")
+                  }
+                >
+                  <option value="solid">Solid rooms</option>
+                  <option value="steps">Steps</option>
+                </select>
+              </label>
+            )}
             <label>
               <input
                 type="checkbox"
@@ -2171,6 +2263,16 @@ export default function ProgressiveVisitorPage() {
                       current={current}
                       three={mode !== "2d"}
                       relative={mode === "relative"}
+                      theatreSteps={theatreSteps}
+                      drawing={
+                        drawing?.revisionSha256 ===
+                          client?.manifest.revisionSha256 &&
+                        drawing?.datasetSha256 ===
+                          client?.manifest.provenance.datasetSha256
+                          ? drawing
+                          : undefined
+                      }
+                      onTheatresAvailable={setTheatresAvailable}
                       selected={selected}
                       onPick={setSelected}
                     />

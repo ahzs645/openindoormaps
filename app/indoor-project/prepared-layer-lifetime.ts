@@ -22,6 +22,7 @@ export const PREPARED_FLOOR_SOURCE_IDS = [
   "project-overview",
   "project-overview-ground",
   "project-overview-floor",
+  "project-overview-shells",
   "project-areas",
   "project-walls",
   "project-network",

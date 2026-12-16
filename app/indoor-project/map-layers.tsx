@@ -1,3 +1,4 @@
+import { simplifiedBlockSurfaces } from "./block-silhouette";
 import { solidRoomGaps } from "./solid-room-gaps";
 import {
   closedRoomBlocks,
@@ -12,6 +13,7 @@ import { watchCampusRouteLabels } from "./campus-route-labels";
 import { campusLandingLayer } from "./campus-landing-layer";
 import { floorHeightDatum } from "./relative-heights";
 import { campusHallways, campusSharedName } from "./campus-hallways";
+import { campusSilhouette } from "./campus-silhouette";
 import { lockBuildingOverviewLayers } from "./building-overview";
 import {
   preparedFloorNativeDisplay,
@@ -736,6 +738,13 @@ export function PreparedProjectMapLayers({
       layers.roomBlocks,
     ],
   );
+  const blockSurfaces = useMemo(
+    () =>
+      blocksOnly
+        ? simplifiedBlockSurfaces(data, stairCutRooms, display.doorFootprints)
+        : stairCutRooms,
+    [blocksOnly, data, stairCutRooms, display.doorFootprints],
+  );
   const theatreSurfaces =
     showTheatreSteps || !solidView
       ? (fitted?.steps ?? lecture?.tiers)
@@ -744,16 +753,20 @@ export function PreparedProjectMapLayers({
     () =>
       theatreSurfaces?.features.length
         ? {
-            ...stairCutRooms,
-            features: [...stairCutRooms.features, ...theatreSurfaces.features],
+            ...blockSurfaces,
+            features: [...blockSurfaces.features, ...theatreSurfaces.features],
           }
-        : stairCutRooms,
-    [theatreSurfaces, stairCutRooms],
+        : blockSurfaces,
+    [theatreSurfaces, blockSurfaces],
   );
   const roomPerimeters = useMemo(
-    () => nativeSurfacePerimeters(data, stairCutRooms),
-    [data, stairCutRooms],
+    () => nativeSurfacePerimeters(data, blockSurfaces),
+    [data, blockSurfaces],
   );
+  const campusShells =
+    blocksOnly && building === "all" && !circulationOnly
+      ? campusSilhouette(data, prepared.stairCutAreas)
+      : EMPTY_OVERVIEW;
   const overviewBacking =
     preparedFloorOverviewGround(prepared) ?? EMPTY_OVERVIEW;
   const overviewFloor = preparedFloorOverviewFloor(prepared) ?? EMPTY_OVERVIEW;
@@ -799,6 +812,7 @@ export function PreparedProjectMapLayers({
         "project-selection-areas",
         "project-area-perimeters",
         "project-block-perimeters",
+        "project-overview-shells",
         "project-overview-ground",
         "project-overview-floor",
         "project-network-connections",
@@ -847,6 +861,7 @@ export function PreparedProjectMapLayers({
       prepared.selectionAreas,
       areaPerimeters,
       roomPerimeters,
+      campusShells,
       overviewBacking,
       overviewFloor,
       network && !review
@@ -880,7 +895,7 @@ export function PreparedProjectMapLayers({
           type: "geojson",
           data: mapDrawingFeatures(value),
           maxzoom: 22,
-          tolerance: 0,
+          tolerance: id === "project-overview-shells" ? 1.3 : 0,
         });
       }
       uploadedSources.current.set(id, {
@@ -1531,6 +1546,45 @@ export function PreparedProjectMapLayers({
         }),
         "project-overview-ground-fill",
       );
+    // The distant shell collapses into the floor before individual rooms
+    // rise. Zoom expressions keep the transition reversible without rebuilding
+    // the floor, resetting the route, or requesting another map.
+    if (!map.getLayer("project-overview-buildings"))
+      map.addLayer(
+        {
+          id: "project-overview-buildings",
+          type: "fill-extrusion",
+          source: "project-overview-shells",
+          maxzoom: ROOM_DETAIL_ZOOM,
+          paint: {
+            "fill-extrusion-color": ["get", "color"],
+            "fill-extrusion-height": [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              ROOM_DETAIL_START - 0.5,
+              ["get", "height"],
+              ROOM_DETAIL_ZOOM,
+              0,
+            ],
+            "fill-extrusion-opacity": [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              ROOM_DETAIL_START,
+              1,
+              ROOM_DETAIL_ZOOM,
+              0,
+            ],
+          },
+        },
+        "project-room-fill",
+      );
+    map.setLayoutProperty(
+      "project-overview-buildings",
+      "visibility",
+      campusShells.features.length > 0 ? "visible" : "none",
+    );
     if (preciseSurfaces) {
       // Keep the vector floor layer for its existing hit geometry, with its
       // paint disabled below. Local caps retain the original floor elevations
@@ -2619,6 +2673,7 @@ export function PreparedProjectMapLayers({
     areaPerimeters,
     lowerAreas,
     roomPerimeters,
+    campusShells,
     overviewBacking,
     overviewFloor,
     centralLines,
