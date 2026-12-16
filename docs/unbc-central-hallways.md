@@ -39,18 +39,19 @@ Choose **Simple 2D** from the atlas or the 3D map, or open
 as 3D with an overhead camera. **2D map** retains the original detailed SVG
 atlas. A trip stays active while switching between Simple 2D and 3D.
 
-**Map key** explains the retail and dining number labels. A number can
-identify a point in a shared walking space. The bookstore, dining hall and
-food pickup retain their own numbers. Shutter selection proposals remain
-separate from walls, doors, opening hours and access permissions.
+**Map key** explains the retail floor tint, dining labels and elevator
+symbols. A number can identify a point in a shared walking space. 07-240
+has an independent atlas cell up to the Flexiglide frontage. 07-301 and
+07-312 share an open cell with 07-302 and keep point labels. A shutter
+selection proposal does not establish a physical barrier or operating hours.
 
 The simplified drawing uses the prepared native floor faces, their holes,
 room blocks and wall geometry. Use the same `isDisplayPassage` decision as
 the visitor. A reviewed hallway or atrium takes priority over names such
 as Lounge, Coffee or Computer Lab. A mixed face can have a non-circulation
 primary owner. Check all eligible members before choosing the floor colour.
-Use a pale blue fill for an entire walking face so a skywalk remains
-visible against the unpainted slab and background. Never paint or subdivide
+Use a pale blue fill for walking surfaces, including skywalks. Only a
+separate, checked atlas room cell may split the colour of such a surface. Never paint or subdivide
 a floor using a reference contour. Intersect passage references with their
 supporting native face only to place numbers. Keep restricted areas, stairs
 and recessed theatres separate.
@@ -68,22 +69,38 @@ heights are illustrative.
 
 ### Detailed atlas and simplified floor agreement
 
-The detailed **2D map** supplies a second check during export. Its directory
-category “Named space” describes a place, and “Direct” describes a route
-endpoint. Neither establishes a closed room or permission to enter.
-The simplified viewer previously discarded the distinction between an
-unresolved room and blank floor. A registered drawing can be sufficient
-for a 2D outline while the native volume check still requires review.
+The exporter reads the verified **2D map** archive directly for room
+identities, names, floor cells and anchors. It checks the archive digest
+and the hash of its route directory. Simple 2D and 3D share the resulting
+drawing. The prepared model supplies floor support, openings and raised
+volumes. “Named space” is a directory category and “Direct” describes a
+route endpoint. Neither establishes a closed volume or permission to enter.
 
-The exporter verifies the compressed atlas digest and its embedded graph
-digest. For a room to match, both drawings must have one owner on the same
-native level, the same key and number, and at least 98% common area relative
-to **each** footprint. The comparison includes holes. The largest common
-part can supply an interior label point for an existing public destination.
-A matching room awaiting enclosure review gets its room-use colour on the
-existing native floor. There is no new volume, source polygon, door or route.
-08-127 and 04-333 are examples. 08-129 keeps its raised lab block. Shared
-faces, reference-only labels and staff-only spaces cannot qualify this way.
+- Match the key, number and physical level. A one-to-one match requires 98%
+  overlap relative to each footprint, including holes. 08-127 and 04-333
+  keep flat room colours pending volume review. 08-129 keeps its raised lab.
+- The previous hallway rule coloured all 30 members of the bookstore's
+  native region blue. A marker-only test enforced the regression. Where a
+  hallway also supports separate named atlas cells, clip those cells to
+  the original top triangles. Leave the rest of the hallway intact. Check
+  both sides of the shutter and the interior independently of the label.
+- When several rooms share a native region, compare their atlas union
+  against the full region. Require 98% combined coverage and at least 95%
+  support for each cell, with the anchor inside the intersection. Reject
+  overlapping cells, missing members and mixed hallway assignments. Paint
+  10-1586 and 10-1590 separately. Retain one tint for the open 10-1040 and
+  10-1046 suite. Only 10-1040 has a public stop. No split adds a wall or door.
+- A recessed theatre may share its atlas cell with an upper platform. Match
+  an unassigned upper face to a unique theatre cover over more than half
+  the face and require contact with its measured entrance on that level.
+  Check the union for 08-165. Keep public approaches including 08-159 blue.
+  The 08-166 association of door 1514947 still requires field verification.
+- Elevator lobbies come from the atlas route graph. Deduplicate each lift
+  and endpoint, then project the lobby on its actual floor. Show an amber
+  warning if every incident transfer is uncertain. The 32 locations across
+  nine groups include both Building 10 lifts on Floors 1–4. Only a verified
+  public destination, such as 09-218-1, can also supply a numbered stop.
+  No marker fills a shaft or establishes wheelchair access.
 
 The source stair export omitted seating context on several flights. Drawing
 all treads in the shared mesh made them visible even in **Solid rooms**.
@@ -112,16 +129,21 @@ and the campus outline. They verify the following properties.
 
 - Each storey has its original roof and side colours, with no duplicate
   side triangles or walls spanning more than one band.
-- The 292 distinct numbered pathways and 11 other reviewed open spaces
+- The 292 distinct numbered pathways and 10 other reviewed open spaces
   have a label at the floor elevation with light blue walking space below it.
 - The crossing between the two wings of Building 10 stays visible and
   routable on Floors 1–4. There is no basement crossing at that location.
 - Review flat rooms, stair mesh groups, building edges and the theatre
   toggle on each affected floor. Inspect 04-245 for empty perimeters.
-- Each floor retains the reviewed geometry after the unsupported facade
-  cleanup. Against `97159f4` only simplified wall and panel coordinates
-  changed. The theatre triangles changed draw groups.
-  The test hashes expanded triangle coordinates in millimetres after
+- The bookstore and simulation rooms retain their own floor colours and
+  corridor-side arrivals. Check all 32 elevator markers on the actual
+  walking surface at the graph elevation, including four uncertain stops.
+- Against `49f3ae3` the colour partitions split existing horizontal triangles
+  at atlas boundaries. Raised volumes, facade geometry and navigation stay
+  unchanged. The basement and campus overview remain byte-identical.
+  A second digest checks all vertical and sloped triangles separately so a
+  paint update cannot silently replace a recessed perimeter. The tests hash
+  expanded triangle coordinates in millimetres after
   sorting triangles, independent of draw order and vertex sharing.
 
 The approved numbers and geometry digests live in

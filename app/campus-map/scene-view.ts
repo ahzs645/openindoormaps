@@ -11,7 +11,7 @@ const urls = import.meta.glob<string>("./scene/*.bin", {
   import: "default",
   eager: true,
 });
-// Colours identify a few destination labels only, never the floor below.
+// Label tints also identify open destinations with no separate floor cell.
 const labelColors = new Map(
   info.markers.map(({ floor, number, kind }) => [
     floor + "/" + number,
@@ -75,7 +75,9 @@ export function createCampusView(
   canvas.setAttribute("aria-label", "3D campus map");
   overlay.setAttribute("aria-hidden", "true");
   overlay.style.pointerEvents = "none";
-  host.append(canvas, overlay);
+  const liftLayer = document.createElement("div");
+  liftLayer.className = "scene-lifts";
+  host.append(canvas, liftLayer, overlay);
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 3000);
   const controls = new MapControls(camera, canvas);
   controls.zoomToCursor = true;
@@ -120,6 +122,42 @@ export function createCampusView(
     ctx.fillStyle = "#203f49";
     ctx.fillText(text, x, y);
   }
+  function liftButtons(floor: CampusFloor) {
+    liftLayer.replaceChildren();
+    return info.floors[floor].lifts.map((lift) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "scene-lift";
+      const caption = lift.name + (lift.uncertain ? " · Check service" : "");
+      button.setAttribute("aria-label", caption);
+      button.setAttribute("aria-expanded", "false");
+      button.dataset.uncertain = String(lift.uncertain);
+      button.textContent = "↑↓";
+      const detail = document.createElement("span");
+      detail.textContent = caption;
+      button.append(detail);
+      button.addEventListener("click", () => {
+        button.focus({ preventScroll: true });
+        button.setAttribute(
+          "aria-expanded",
+          String(button.getAttribute("aria-expanded") !== "true"),
+        );
+      });
+      button.addEventListener("blur", () =>
+        button.setAttribute("aria-expanded", "false"),
+      );
+      button.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") button.setAttribute("aria-expanded", "false");
+      });
+      button.hidden = true;
+      liftLayer.append(button);
+      return {
+        button,
+        point: [lift.x / 1000, lift.y / 1000, lift.z / 1000] as Point,
+      };
+    });
+  }
+  let lifts = liftButtons(level);
   function paint() {
     if (!shell || disposed) return;
     shown = !!active && (plan || camera.zoom >= fitScale * 1.5);
@@ -130,6 +168,28 @@ export function createCampusView(
     renderer.render(scene, camera);
     ctx.clearRect(0, 0, w, h);
     hits = [];
+    // Keep lifts visible one zoom earlier than the room numbers. The
+    // graph locations are door-side lobbies, not physical shaft volumes.
+    const liftPositions: number[][] = [];
+    for (const { button, point } of lifts) {
+      const [a, b] = project(point);
+      button.hidden =
+        !shown ||
+        camera.zoom < Math.min(3, Math.min(w, h) / 115) ||
+        a < 14 ||
+        b < 14 ||
+        a > w - 14 ||
+        b > h - 14;
+      if (button.hidden) continue;
+      button.style.transform =
+        "translate(" + Math.round(a - 14) + "px," + Math.round(b - 14) + "px)";
+      button.style.setProperty(
+        "--shift",
+        Math.max(0, Math.min(w - 180, a - 90)) - a + 14 + "px",
+      );
+      button.classList.toggle("below", b < 60);
+      liftPositions.push([a, b]);
+    }
     if (!shown || camera.zoom >= Math.min(7, Math.min(w, h) / 80)) {
       for (const [n, x, y, z] of current.labels) {
         const point: Point = [x / 1000, y / 1000, z / 1000];
@@ -139,10 +199,19 @@ export function createCampusView(
         // same row. Move a callout by at most one row and keep its real
         // anchor for zoom. Place numbers keep their floor anchors.
         const left = shown ? a : Math.max(46, Math.min(w - 46, a));
-        const row = (shown ? [b] : [b, b - 29, b + 29]).find(
+        const besideLift =
+          shown &&
+          liftPositions.some(
+            ([x, y]) => Math.abs(x - left) < 49 && Math.abs(y - b) < 26,
+          );
+        const roomRows = besideLift ? [b - 30, b + 30] : [b];
+        const row = (shown ? roomRows : [b, b - 29, b + 29]).find(
           (v) =>
             v >= 8 &&
             v <= h - 8 &&
+            !liftPositions.some(
+              ([x, y]) => Math.abs(x - left) < 49 && Math.abs(y - v) < 26,
+            ) &&
             !hits.some(
               (t) =>
                 Math.abs(t.x - left) < (shown ? 68 : 92) &&
@@ -382,6 +451,7 @@ export function createCampusView(
   }
   function setFloor(id: CampusFloor) {
     level = id;
+    lifts = liftButtons(level);
     reveal = true;
     if (!shell || firstFrame) return;
 
@@ -517,6 +587,7 @@ export function createCampusView(
       renderer.dispose();
       canvas.remove();
       overlay.remove();
+      liftLayer.remove();
     },
   };
 }

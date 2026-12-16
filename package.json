@@ -22,7 +22,7 @@
     "indoor:export-viewer": "tsx scripts/indoor/export-campus-viewer.ts",
     "indoor:regenerate-cache": "node --max-old-space-size=4096 --expose-gc --import tsx scripts/indoor/regenerate-from-native-cache.ts",
     "dwg:import": "node scripts/dwg-import/cli.mjs",
-    "test:campus-drawings": "node --import tsx --test tests/unit/campus-scene.test.ts tests/unit/campus-drawing.test.ts tests/unit/campus-tier-colors.test.ts tests/unit/campus-wall-support.test.ts",
+    "test:campus-drawings": "node --import tsx --test tests/unit/campus-scene.test.ts tests/unit/campus-drawing.test.ts tests/unit/campus-tier-colors.test.ts tests/unit/campus-wall-support.test.ts tests/unit/campus-lifts.test.ts",
     "prebuild:pages": "npm run test:campus-drawings",
     "build:pages": "vite build --mode pages",
     "test:pages": "playwright test --config playwright.pages.config.ts",

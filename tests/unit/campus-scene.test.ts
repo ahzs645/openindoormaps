@@ -125,3 +125,31 @@ test("Building 10 crossings remain routable on each floor with the original dist
     assert.ok(result.path.nodes.every((n) => floorOf(n.levelId) === id));
   }
 });
+
+test("Atlas doors keep their original corridor arrivals across room display changes", () => {
+  const solve = makeCentralSolver(data);
+  for (const [start, stop, vertex] of [
+    ["07-236", "07-240", 957],
+    ["10-1060", "10-1040", 1505],
+    ["10-1580", "10-1586", 1483],
+    ["10-1502", "10-1590", 1488],
+    ["09-218", "09-218-1", 230],
+  ] as const) {
+    const from = places.find((p) => p.number === start)!.key;
+    const to = places.find((p) => p.number === stop)!.key;
+    const [x, y, level] = data.v[vertex];
+    assert.deepEqual(data.places.find((p) => p.key === to)?.d, [vertex]);
+    for (const mode of ["walk", "nosteps", "strict"] as const) {
+      const trip = solve({ from, to, mode, closed: [] });
+      if ("error" in trip) assert.fail(trip.error);
+      const last = trip.path.nodes.at(-1)!;
+      assert.equal(last.levelId, data.levels[level][0], stop);
+      assert.ok(
+        Math.hypot(last.pointFeet[0] - x, last.pointFeet[1] + y) < 0.01,
+        stop,
+      );
+    }
+  }
+  // 10-1046 shares the office footprint but has no public route stop.
+  assert.ok(!places.some((p) => p.number === "10-1046"));
+});

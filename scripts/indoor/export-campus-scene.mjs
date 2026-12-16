@@ -9,7 +9,14 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Color } from "three";
-import { atlasRoomFaces, matchingRoomPoint } from "./campus-atlas-rooms.ts";
+import { campusLifts } from "./campus-lifts.ts";
+import {
+  atlasRoomFaces,
+  matchingRoomPoint,
+  atlasRoomPaint,
+  tintTriangles,
+  theatrePlatform,
+} from "./campus-atlas-rooms.ts";
 import { nativeWallSupport } from "./campus-wall-support.ts";
 import { theatreTreads } from "./campus-seating.ts";
 import { roomUseColor } from "../../app/indoor-project/room-block-view.ts";
@@ -106,9 +113,74 @@ const roomFace = atlasRoomFaces(
   (p) => drawingPoint(model(p)),
 );
 const pathwayColor = "#dcebf2";
-function prepareFloor(areas, records, raised) {
+// These tints describe use once the atlas has supplied a verified cell.
+// One shared suite gets one tint, regardless of which member is first.
+function atlasTint(room) {
+  if (room.owners.length > 1) return "#dcd7ed";
+  const kind = markerKind(room.record);
+  if (kind) return markerColors[kind];
+  if (/\bsim tech\b/i.test(room.name)) return "#bde5ef";
+  if (/\bsim room\b/i.test(room.name)) return "#bba9e6";
+  return roomUseColor(room.name);
+}
+
+function theatreLandings(areas, theatres, doors) {
+  const covers = (theatres?.solid.features ?? []).flatMap((f) => {
+    const { levelId, key, color } = f.properties;
+    const route = places.find((p) => p.key === key);
+    if (!route?.doors?.length) return [];
+    const ids = new Set(route.doors.map(([, id]) => id));
+    return [
+      {
+        levelId,
+        key,
+        color,
+        footprint: parts(f.geometry),
+        doors: doors.features
+          .filter(
+            ({ properties: p }) =>
+              p.nativePhysical &&
+              p.levelId === levelId &&
+              ids.has(p.nativeElementId),
+          )
+          .map((d) => parts(d.geometry)),
+      },
+    ];
+  });
+  const platforms = [];
+  if (covers.length)
+    for (const f of areas.features) {
+      const p = f.properties;
+      if (
+        !p.nativePhysical ||
+        p.nativeFloor ||
+        p.roomKeys?.length ||
+        p.circulation ||
+        p.restricted ||
+        p.access === "staff" ||
+        !Number.isFinite(p.floorTop) ||
+        Number.isFinite(p.recessTop)
+      )
+        continue;
+      const localCovers = covers.filter((c) => c.levelId === p.levelId);
+      if (!localCovers.length) continue;
+      const footprint = parts(f.geometry);
+      const owner = theatrePlatform(footprint, localCovers);
+      if (owner)
+        platforms.push({
+          id: p.nativeRegionId,
+          levelId: p.levelId,
+          footprint,
+          color: localCovers.find((c) => c.key === owner).color,
+        });
+    }
+  return platforms;
+}
+
+function prepareFloor(areas, records, raised, platforms) {
   const byKey = new Map(records.map((r) => [r.key, r]));
-  const flatColors = new Map();
+  const flatColors = new Map(platforms.map((p) => [p.id, p.color]));
+  const divided = new Map();
   const anchors = new Map();
   const eligible = records.filter(
     (r) =>
@@ -138,35 +210,98 @@ function prepareFloor(areas, records, raised) {
       !Number.isFinite(p.floorTop)
     )
       return feature;
-    // A matched room floor can carry a use tint while its volume is
-    // still under review. Never promote it to a block or add a stop.
+    let face;
+    const recordsOnFace = p.roomKeys.map((k) => byKey.get(k));
+    const rooms = p.nativePhysical
+      ? recordsOnFace.flatMap((r) => {
+          if (
+            !r ||
+            r.levelId !== p.levelId ||
+            !r.walkable ||
+            r.stair ||
+            isPathway(r) ||
+            r.access === "staff"
+          )
+            return [];
+          const room = roomFace(r.key, r.number, r.levelId);
+          return room ? [{ ...room, record: r }] : [];
+        })
+      : [];
     if (
-      p.nativePhysical &&
-      (p.boundaryReviewRequired || raised.has(p.key)) &&
-      !p.circulation &&
+      rooms.length === 1 &&
+      rooms[0].owners.length === 1 &&
       p.roomKeys.length === 1 &&
-      p.key === p.roomKeys[0]
+      p.key === p.roomKeys[0] &&
+      !p.circulation &&
+      (p.boundaryReviewRequired || raised.has(p.key))
     ) {
-      const r = byKey.get(p.key);
+      const room = rooms[0];
+      face = parts(feature.geometry);
+      let point = matchingRoomPoint(face, room.rings);
+      // The atlas can group an upper platform with an adjoining support
+      // room. Check their union, but keep each native floor and its owner.
+      if (!point && !raised.has(p.key))
+        for (const platform of platforms) {
+          if (
+            platform.levelId === p.levelId &&
+            matchingRoomPoint([...face, ...platform.footprint], room.rings)
+          ) {
+            point = referencePoint(face, room.rings);
+            break;
+          }
+        }
+      if (point) {
+        if (!raised.has(p.key))
+          flatColors.set(p.nativeRegionId, roomUseColor(room.name, p.color));
+        anchors.set(p.key, { point, height: p.floorTop });
+      }
+    } else if (
+      p.roomKeys.length > 1 &&
+      rooms.length &&
+      !p.roomKeys.some((k) => raised.has(k))
+    ) {
+      const open =
+        p.circulation || recordsOnFace.some((r) => r && isPathway(r));
+      // Subdivide only with checked atlas cells. A mixed circulation
+      // surface can host named rooms, never a patch cut from a label hint.
+      const candidates = open
+        ? rooms.filter(
+            (r) => r.owners.length === 1 && members.has(r.record.key),
+          )
+        : rooms;
+      const complete = candidates.every((r) =>
+        r.owners.every((k) => candidates.some((c) => c.record.key === k)),
+      );
       if (
-        r &&
-        r.levelId === p.levelId &&
-        r.walkable &&
-        !r.stair &&
-        !isPathway(r) &&
-        r.access !== "staff"
+        candidates.length &&
+        complete &&
+        (open || candidates.length === p.roomKeys.length)
       ) {
-        const match = roomFace(r.key, r.number, r.levelId);
-        const point =
-          match && matchingRoomPoint(parts(feature.geometry), match);
-        if (point) {
-          if (!raised.has(p.key))
-            flatColors.set(r.key, roomUseColor(r.name, p.color));
-          anchors.set(r.key, { point, height: p.floorTop });
+        face = parts(feature.geometry);
+        const paint = atlasRoomPaint(face, candidates, !open);
+        if (paint) {
+          const tiles = paint.map((room) => ({
+            rings: room.rings,
+            color: new Color(atlasTint(room)).getHex(),
+          }));
+          if (!open && tiles.length === 1)
+            flatColors.set(p.nativeRegionId, tiles[0].color);
+          else divided.set(p.nativeRegionId, tintTriangles(tiles));
+          for (const r of candidates)
+            anchors.set(r.record.key, {
+              point:
+                r.owners.length === 1
+                  ? (referencePoint(face, r.rings) ?? r.point)
+                  : r.point,
+              height: p.floorTop,
+            });
+          console.log(
+            "Atlas rooms",
+            candidates.map((r) => r.record.number).join(" "),
+          );
         }
       }
     }
-    let face;
     let passage = false;
     const owners = p.roomKeys.flatMap((key) => {
       const r = members.get(key);
@@ -192,7 +327,7 @@ function prepareFloor(areas, records, raised) {
       const hint = r.ringsFeet.map((ring) =>
         ring.map((pt) => drawingPoint(model(pt))),
       );
-      const point = referencePoint(face, hint);
+      const point = anchors.get(key)?.point ?? referencePoint(face, hint);
       if (!point) continue;
       references.set(number, {
         key,
@@ -205,7 +340,13 @@ function prepareFloor(areas, records, raised) {
     if (!passage || p.circulation) return feature;
     return { ...feature, properties: { ...p, circulation: true } };
   });
-  return { references, surfaces: { ...areas, features }, flatColors, anchors };
+  return {
+    references,
+    surfaces: { ...areas, features },
+    flatColors,
+    anchors,
+    divided,
+  };
 }
 
 class Paint {
@@ -226,8 +367,22 @@ class Paint {
     }
     this.indices.push(id);
   }
-  surfaces(fc, kind, perimeters, flatColors) {
-    const mesh = precisionSurfaceMesh(fc, origin, {
+  surfaces(fc, kind, perimeters, flatColors, divided) {
+    // The precision mesh retains only the paint key. Use the physical
+    // region for this pass because a rear platform has no room key.
+    // Keep original keys for perimeter matching on recessed surfaces.
+    const input =
+      kind === "floor"
+        ? {
+            ...fc,
+            features: fc.features.map((f) => {
+              const id = f.properties.nativeRegionId;
+              if (!id || (!flatColors?.has(id) && !divided?.has(id))) return f;
+              return { ...f, properties: { ...f.properties, key: id } };
+            }),
+          }
+        : fc;
+    const mesh = precisionSurfaceMesh(input, origin, {
       kind,
       relativeHeights: true,
       perimeters,
@@ -251,6 +406,22 @@ class Paint {
         ) {
           if (p.circulation) top.set(pathwayColor);
           else if (flatColors?.has(p.key)) top.set(flatColors.get(p.key));
+          const partition = divided?.get(p.key);
+          if (partition && group === mesh) {
+            // Replace the top once. Never stack a second coloured plane
+            // on the hallway or run new side walls down a colour boundary.
+            const emit = ([x, y], color) =>
+              this.vertex(x / 1000, y / 1000, r.top, color);
+            const point = (i) =>
+              drawingPoint([
+                group.positions[3 * i],
+                group.positions[3 * i + 1],
+              ]);
+            const base = top.getHex();
+            for (let i = r.start; i < r.start + r.count; i += 3)
+              partition([point(i), point(i + 1), point(i + 2)], base, emit);
+            continue;
+          }
         }
         const color =
           group === mesh
@@ -394,16 +565,24 @@ for (const scope of manifest.scopes) {
       (f) => f.properties.key,
     ),
   );
-  const { references, surfaces, flatColors, anchors } = prepareFloor(
+  const platforms = theatreLandings(
+    d.areas,
+    d.theatres,
+    display.doorFootprints,
+  );
+  console.log(id, "Theatre platforms", platforms.length);
+  const { references, surfaces, flatColors, anchors, divided } = prepareFloor(
     d.areas,
     display.records,
     raised,
+    platforms,
   );
   paint.surfaces(
     surfaces,
     "floor",
     d.drops.length ? d.areaEdges : undefined,
     flatColors,
+    divided,
   );
   console.log(id, "Matched flat room faces", flatColors.size);
   paint.prism(
@@ -521,6 +700,28 @@ for (const scope of manifest.scopes) {
     if (!buildings.has(b)) buildings.set(b, []);
     buildings.get(b).push([x, y]);
   }
+  // A lift can be a public destination with no room of its own.
+  // Locate it at the verified graph lobby, never in the shaft.
+  const lifts = campusLifts(graph, scope.levelIds, datum, model);
+  for (const place of places) {
+    if (
+      place.role !== "Lift lobby" ||
+      floorByKey.get(place.key) !== id ||
+      place.d.length !== 1
+    )
+      continue;
+    const [x, y, plane] = graph.v[place.d[0]];
+    const [level, elevation] = graph.levels[plane];
+    if (!scope.levelIds.includes(level)) continue;
+    const point = drawingPoint(model([x, -y]));
+    const height = (elevation - datum) * 0.3048 + 0.025;
+    if (
+      lifts.some(
+        (l) => l.x === point[0] && l.z === -point[1] && l.y === round(height),
+      )
+    )
+      anchors.set(place.key, { point, height });
+  }
   // A valid atlas room may have been left out of the compact label list.
   // Keep taps bound to an existing public stop on this exact campus floor.
   for (const [key, { point, height }] of anchors) {
@@ -543,6 +744,7 @@ for (const scope of manifest.scopes) {
   info.floors[id] = {
     hash: paint.save(id, common, solidEnd),
     datum,
+    lifts,
     steps: !!d.theatres || seating.length > 0,
   };
   outline ??= d.buildings;

@@ -192,6 +192,62 @@
 .scene-viewport canvas:active {
   cursor: grabbing;
 }
+/* The overlay canvas above the markers keeps directions legible. */
+.scene-lifts {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.scene-lifts .scene-lift {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0 2px 1px 0;
+  pointer-events: auto;
+  border: 2px solid white;
+  border-radius: 9px;
+  color: white;
+  background: #215476;
+  font: 700 16px/1 system-ui;
+  letter-spacing: -2px;
+  box-shadow: 0 1px 4px #183a3738;
+}
+.scene-lifts .scene-lift:hover {
+  background: #123f61;
+  color: white;
+}
+.scene-lifts .scene-lift[data-uncertain="true"] {
+  background: #8e561a;
+  border-style: dashed;
+}
+.scene-lifts .scene-lift[hidden] {
+  display: none;
+}
+.scene-lift span {
+  display: none;
+  position: absolute;
+  left: var(--shift);
+  width: 176px;
+  bottom: 31px;
+  background: #163b37;
+  color: white;
+  border-radius: 8px;
+  padding: 7px;
+  font: 600 12px/1.4 system-ui;
+  letter-spacing: normal;
+}
+.scene-lift.below span {
+  top: 31px;
+  bottom: auto;
+}
+.scene-lift[aria-expanded="true"] span {
+  display: block;
+}
+.scene-lift[aria-expanded="true"] {
+  z-index: 1;
+}
 .scene-rail,
 .scene-top {
   position: absolute;

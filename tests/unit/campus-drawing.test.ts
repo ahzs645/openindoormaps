@@ -15,6 +15,9 @@ import { createHash } from "node:crypto";
 import type { IndoorRecord } from "../../app/indoor-project/contract";
 import {
   atlasRoomFaces,
+  atlasRoomPaint,
+  tintTriangles,
+  theatrePlatform,
   matchingRoomPoint,
 } from "../../scripts/indoor/campus-atlas-rooms";
 import { theatreTreads } from "../../scripts/indoor/campus-seating";
@@ -144,7 +147,10 @@ test("A landing can locate a corridor only by exact level and shared arrival", (
 // Compare expanded triangles after removing unsupported exterior bands.
 // Ignore vertex sharing, draw order, colours and labels. These hashes are
 // independent of the exporter and must never be refreshed automatically.
-function geometryDigest({ positions, indices }: SceneData) {
+function geometryDigest({
+  positions,
+  indices,
+}: Pick<SceneData, "positions" | "indices">) {
   const mm = Int32Array.from(positions, (x) => Math.round(x * 1000));
   const starts = Array.from({ length: indices.length / 3 }, (_, i) => 3 * i);
   starts.sort((i, j) => {
@@ -224,6 +230,24 @@ for (const [id, expected] of Object.entries(reviewed)) {
           "Coloured pathway marker " + tag.number,
         );
       }
+      // A colour split is allowed to subdivide horizontal surfaces only.
+      // Compare every sloped or vertical triangle with the pre-atlas export
+      // independently, including the native perimeter of a theatre recess.
+      const { positions, indices } = scene;
+      const sides: number[] = [];
+      for (let i = 0; i < indices.length; i += 3) {
+        const a = indices[i],
+          b = indices[i + 1],
+          c = indices[i + 2];
+        const y = positions[3 * a + 1];
+        if (y !== positions[3 * b + 1] || y !== positions[3 * c + 1])
+          sides.push(a, b, c);
+      }
+      assert.equal(
+        geometryDigest({ positions, indices: new Uint32Array(sides) }),
+        expected.sideGeometry,
+        "Changed a non-horizontal face",
+      );
       assert.equal(
         geometryDigest(scene),
         expected.nativeGeometry,
@@ -233,7 +257,7 @@ for (const [id, expected] of Object.entries(reviewed)) {
   );
 }
 
-test("The store and dining destinations keep marker colours only", () => {
+test("Store and dining markers retain their established colours", () => {
   assert.deepEqual(
     Object.fromEntries(manifest.markers.map((t) => [t.number, t.kind])),
     {
@@ -311,6 +335,109 @@ const floorDrawing = (id: string) =>
       ),
     ),
   );
+test("The Flexiglide front separates bookstore paint from the corridor without closing it", () => {
+  const scene = floorDrawing("1");
+  for (const [x, z, color] of [
+    [15_379, 88_785, 0xdc_eb_f2], // walking side of the opening
+    [16_353, 89_516, 0xea_b9_d4], // store side
+    [25_761, 95_921, 0xea_b9_d4], // further inside the store
+  ]) {
+    assert.deepEqual(floorColors(scene, ["07-240", x, 1025, z]), [color]);
+  }
+});
+
+test("Match neighbouring atlas rooms together, keep their shared slab and respect voids", () => {
+  const native = [[rectangle(0, 0, 20, 10)]];
+  const left = {
+    name: "Room 1",
+    owners: ["one"],
+    ref: "a",
+    point: [5, 5] as Pair,
+    rings: [rectangle(0, 0, 10, 10)],
+  };
+  const right = {
+    name: "Room 2",
+    owners: ["two"],
+    ref: "b",
+    point: [15, 5] as Pair,
+    rings: [rectangle(10, 0, 20, 10)],
+  };
+  const rooms = [left, right];
+  assert.equal(atlasRoomPaint(native, rooms, true)?.length, 2);
+  assert.equal(atlasRoomPaint(native, [left], true), undefined);
+  assert.equal(atlasRoomPaint(native, [left], false)?.length, 1);
+  assert.equal(
+    atlasRoomPaint(native, [left, { ...right, point: [4, 4] }], true),
+    undefined,
+  );
+  assert.equal(
+    atlasRoomPaint([[native[0][0], rectangle(3, 3, 7, 7)]], rooms, true),
+    undefined,
+  );
+  assert.equal(
+    atlasRoomPaint(
+      native,
+      [left, { ...right, rings: [rectangle(9, 0, 20, 10)] }],
+      true,
+    ),
+    undefined,
+  );
+  const tint = tintTriangles([
+    { rings: [...left.rings, rectangle(1, 1, 3, 3)], color: 1 },
+  ]);
+  const areas = [0, 0];
+  const pts: Pair[] = [];
+  tint(
+    [
+      [0, 0],
+      [20, 0],
+      [0, 10],
+    ],
+    0,
+    (p, c) => {
+      pts.push(p);
+      if (pts.length === 3) {
+        const [[x, y], [u, v], [a, b]] = pts;
+        areas[c] += Math.abs((u - x) * (b - y) - (v - y) * (a - x)) / 2;
+        pts.length = 0;
+      }
+    },
+  );
+  assert.deepEqual(areas, [29, 71]);
+});
+
+test("Theatre-side floors keep their colour while the public door approaches stay blue", () => {
+  const scene = floorDrawing("1");
+  for (const [x, z] of [
+    [-15_543, -120_954],
+    [-19_399, -134_418],
+    [-21_183, -140_875],
+  ]) {
+    assert.deepEqual(floorColors(scene, ["support", x, 2025, z]), [0xff_ce_7c]);
+  }
+  for (const [x, z] of [
+    [-12_841, -114_633],
+    [-15_231, -122_838],
+    [-18_179, -132_969],
+    [-20_500, -141_227],
+    [-19_956, -144_141],
+  ]) {
+    assert.deepEqual(floorColors(scene, ["public", x, 2025, z]), [0xdc_eb_f2]);
+  }
+  const floor = [[rectangle(0, 0, 200, 100)]];
+  const cover = {
+    key: "tier",
+    footprint: floor,
+    doors: [[[rectangle(100, 100, 120, 108)]]],
+  };
+  assert.equal(theatrePlatform(floor, [cover]), "tier");
+  assert.equal(theatrePlatform(floor, [{ ...cover, doors: [] }]), undefined);
+  assert.equal(
+    theatrePlatform(floor, [cover, { ...cover, key: "other" }]),
+    undefined,
+  );
+});
+
 test("The same skywalk is painted right across all four occupied storeys", () => {
   assert.equal(manifest.pathwayColor, "#dcebf2");
   for (const id of ["1", "2", "3", "4"]) {
@@ -340,6 +467,11 @@ test("Flat rooms keep their floor height and use, and existing lab blocks stay r
     [
       "1",
       [
+        ["07-240", 1025, 0xea_b9_d4],
+        ["10-1040", 2025, 0xdc_d7_ed],
+        ["10-1586", 2025, 0xbd_e5_ef],
+        ["10-1590", 2025, 0xbb_a9_e6],
+        ["09-218-1", 25, 0xdc_eb_f2],
         ["08-127", 2025, 0xbb_a9_e6],
         ["08-129", 2600, 0xbb_a9_e6],
         ["04-155", 1025, 0xc9_b9_ed],

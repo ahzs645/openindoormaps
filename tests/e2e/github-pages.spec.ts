@@ -351,3 +351,32 @@ test("Simple 2D and 3D only show theatre tiers on request", async ({
   });
   await expect(mode).toHaveCount(0);
 });
+
+test("Elevators follow the selected floor in Simple 2D and 3D", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.goto(base + "#/projects/campus/plan");
+  const view = page.locator(".scene-viewport");
+  const ready = () =>
+    expect(view).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+  await ready();
+  const markers = view.locator(".scene-lift");
+  await expect(markers).toHaveCount(9);
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  const button = view.locator(".scene-lift:visible").first();
+  await expect(button).toBeVisible();
+  await button.focus();
+  await button.press("Enter");
+  await expect(button.locator("span")).toBeVisible();
+  await button.press("Escape");
+  await expect(button.locator("span")).toBeHidden();
+  await page.getByRole("link", { name: "3D map", exact: true }).click();
+  await expect(markers).toHaveCount(9);
+  await page.getByRole("button", { name: "Floor 4", exact: true }).click();
+  await ready();
+  await expect(markers).toHaveCount(6);
+  await page.getByRole("button", { name: "Basement", exact: true }).click();
+  await ready();
+  await expect(markers).toHaveCount(0);
+});
