@@ -1895,6 +1895,20 @@ export default function ProgressiveVisitorPage() {
                       </option>
                     ))}
                   </select>
+                  {useCentral && startPlace && (
+                    <small
+                      aria-hidden="true"
+                      className="visitor-place-context"
+                      data-testid="journey-start-floor"
+                      style={{ display: "block", overflowWrap: "anywhere" }}
+                    >
+                      {progressivePlaceContext(
+                        startPlace,
+                        client.shell,
+                        useCentral,
+                      )}
+                    </small>
+                  )}
                 </label>
                 <button
                   className="visitor-endpoint-focus"
@@ -1925,6 +1939,20 @@ export default function ProgressiveVisitorPage() {
                       </option>
                     ))}
                   </select>
+                  {useCentral && endPlace && (
+                    <small
+                      aria-hidden="true"
+                      className="visitor-place-context"
+                      data-testid="journey-end-floor"
+                      style={{ display: "block", overflowWrap: "anywhere" }}
+                    >
+                      {progressivePlaceContext(
+                        endPlace,
+                        client.shell,
+                        useCentral,
+                      )}
+                    </small>
+                  )}
                 </label>
                 <button
                   className="visitor-endpoint-focus"
