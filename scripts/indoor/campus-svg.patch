@@ -1,0 +1,146 @@
+--- a/UNBC-Campus-Atlas.html
++++ b/UNBC-Campus-Atlas.html
+@@ -2670,26 +2670,62 @@
+   $('building').innerHTML=[...buildings.entries()].map(([k,b])=>opt(k,k?k+' · '+b:'Campus levels',bb)).join('');
+   $('sheet').innerHTML=PLANS.filter(q=>q.b===bb).map(q=>opt(q.id,({C:'',M:'Plan · ',D:'CAD · ',I:'Detail · '})[q.k]+q.l,plate.id)).join('');
+ }
++// Only the four campus floors retain a parsed source tree. It is never
++// mounted or mutated. Building plans and CAD sheets use the normal loader.
++const floorTemplates=new WeakMap();
+ async function openPlan(id,focusType='floor'){
+   const seq=++turn;
+   const q=byId.get(id);
+   if(!q)return false;
+-  const [art,raw]=await Promise.all([unpack(q.id),isCampus(q)?Promise.all(q.planes.map(f=>unpack('faces-'+f,true))).then(sets=>sets.flat()):isNative(q)?unpack('faces-'+floor(q),true):null]);
+-  if(seq!==turn)return false;
+-  if(!isCampus(q)||focusType!=='wing')wing='';
+-  plate=q;continuous=isCampus(q);cells=raw;fillMenus();
+-  const doc=new DOMParser().parseFromString(art,'image/svg+xml');
+-  if(doc.querySelector('parsererror'))throw Error('Unable to read plan '+q.id);
+-  svg=document.importNode(doc.documentElement,true);svg.removeAttribute('width');svg.removeAttribute('height');
+-  $('surface').replaceChildren(svg);
+-  space=$('surface');
+-  const blocks=svg.querySelector('[data-layer="blocks"]');
+-  if(blocks){for(const item of blocks.querySelectorAll('text'))if(buildings.has(item.textContent))item.dataset.block=item.textContent;}
++  const campus=isCampus(q);
++  // Only a trip on the mounted floor can reuse the live SVG. Rebuild
++  // temporary review layers (gate and office settings may have changed).
++  const reuse=focusType==='trip'&&campus&&q===plate&&svg?.isConnected;
++  if(reuse){
++    const temporary=':scope > :is([data-layer="trials"],[data-layer="entry"],[data-layer="staff"],.areaLabels)';
++    svg.querySelectorAll(temporary).forEach(node=>node.remove());
++    // Start with the plate's original transform before the first layout.
++    // Otherwise Chromium can rasterize thin diagonals against the last zoom.
++    svg.setAttribute('viewBox',floorTemplates.get(q).root.getAttribute('viewBox'));
++    svg._labelStep=null;
++  }else{
++    let source=floorTemplates.get(q);
++    if(!source){
++      const faces=campus
++        ?Promise.all(q.planes.map(f=>unpack('faces-'+f,true))).then(sets=>sets.flat())
++        :isNative(q)?unpack('faces-'+floor(q),true):null;
++      const [art,raw]=await Promise.all([unpack(q.id),faces]);
++      if(seq!==turn)return false;
++      const doc=new DOMParser().parseFromString(art,'image/svg+xml');
++      if(doc.querySelector('parsererror'))throw Error('Unable to read plan '+q.id);
++      source={root:doc.documentElement,raw};
++      if(campus)floorTemplates.set(q,source);
++    }
++    cells=source.raw;
++    svg=document.importNode(source.root,true);svg.removeAttribute('width');svg.removeAttribute('height');
++    space=$('surface');
++    space.replaceChildren(svg);
++    const blocks=svg.querySelector('[data-layer="blocks"]');
++    if(blocks){for(const item of blocks.querySelectorAll('text'))if(buildings.has(item.textContent))item.dataset.block=item.textContent;}
++  }
++  if(!campus||focusType!=='wing')wing='';
++  plate=q;continuous=campus;fillMenus();
+   if(isNative(q))appendTrials();
+   $('mapTitle').innerHTML=esc((q.b?q.b+' · ':'Campus · ')+q.l)+'<small>'+esc(isNative(q)?(DATA.heights[floor(q)]>0?'+':'')+DATA.heights[floor(q)]+' m relative to level 1 · '+q.type:q.type+' · '+q.sheet)+'</small>';
+   wingTitle();drawOverlays();
+-  setFrame(focusType);
+-  applyLayers();
++  if(focusType==='trip'&&campus){
++    // The original fresh SVG fades from full opacity on each trip.
++    // Start that same CSS transition even on a reused floor.
++    const faded=reuse?[...svg.querySelectorAll('[data-layer]')].filter(n=>n.style.opacity&&n.style.opacity!=='1'):[];
++    for(const node of faded){node.style.transition='none';node.style.opacity='';}
++    void svg.clientWidth;
++    for(const node of faded)node.style.transition='';
++    applyLayers(false);
++    setFrame(focusType);
++  }else{
++    setFrame(focusType);
++    applyLayers();
++  }
+   panel();
+   return true;
+ }
+@@ -2786,17 +2822,23 @@
+       groups.get(j).push(txt);
+       if(back?.tagName==='rect')groups.get(j).push(back);
+     }
+-    records=Array.from(groups,([j,nodes])=>{
+-      const bounds=nodes.map(z=>{
+-        const old=z.style.display;
+-        if(old==='none')z.style.display='';
+-        const box=z.getBBox();z.style.display=old;return box;
++    // Batch visibility changes before reading dimensions. Alternating
++    // style writes and getBBox forced layout for every hidden caption.
++    const hidden=[];
++    for(const nodes of groups.values())for(const node of nodes){
++      if(node.style.display==='none'){hidden.push(node);node.style.display='';}
++    }
++    try{
++      records=Array.from(groups,([j,nodes])=>{
++        const bounds=nodes.map(node=>node.getBBox());
++        const left=Math.min(...bounds.map(q=>q.x)),top=Math.min(...bounds.map(q=>q.y));
++        const right=Math.max(...bounds.map(q=>q.x+q.width)),bottom=Math.max(...bounds.map(q=>q.y+q.height));
++        return {j,nodes,a:[left,top],b:[right,bottom]};
+       });
+-      const left=Math.min(...bounds.map(q=>q.x)),top=Math.min(...bounds.map(q=>q.y));
+-      const right=Math.max(...bounds.map(q=>q.x+q.width)),bottom=Math.max(...bounds.map(q=>q.y+q.height));
+-      return {j,nodes,a:[left,top],b:[right,bottom]};
+-    });
+-    if(document.fonts.status==='loaded')paperCaptions.set(svg,records);
++    }finally{
++      for(const node of hidden)node.style.display='none';
++    }
++    if(document.fonts.status==='loaded'&&layers.labels)paperCaptions.set(svg,records);
+   }
+   const marked=new Set(pins.map(q=>q.j));
+   for(const {j,nodes,a,b}of records){
+@@ -3158,7 +3200,7 @@
+   overlay.dataset.layer=t?'trip':'focus';overlay.innerHTML=s+t;svg.appendChild(overlay);
+ }
+ const symbol=h=>h.k==='elevator'?'L':h.k==='ramp'?'R':'S';
+-function applyLayers(){
++function applyLayers(redraw=true){
+   if(!plate||!svg)return;
+   const overlay=svg.querySelector('[data-cad="compare"]');
+   const focusMeasured=measuredFlight(db.t[reviewId]);
+@@ -3218,7 +3260,7 @@
+     if(trip.officeApproach&&trip.legs.length===1)$('legLabel').textContent+=' · Staff hall';
+     $('previous').disabled=leg===0;$('next').disabled=leg+1>=trip.legs.length;
+   }
+-  updateView();
++  if(redraw)updateView();
+ }
+ function homePage(b){
+   const want={'':'campus-1','04':'b04-1','05':'b05-3','07':'b07-1','08':'b08-1.25','09':'b09-0.5','10':'b10-1.25'}[b];
+@@ -3914,7 +3956,14 @@
+     if(same&&settings.sameFloor)opts.closed=[...new Set([...opts.closed,'stairs','elevator'])];
+     trip=inspectPair(opts)??route.journey(from,to,opts);
+     if(trip&&continuous&&trip.legs.every(l=>floorData.has(groupOf(l.p))))trip=campusSequence(trip,groupOf);
+-    if(trip){trip.opts=opts;setLeg(0,reset);}else{tripError=same&&settings.sameFloor&&route.journey(from,to,{...settings,startStaff:fromStaff,endStaff:toStaff})?'No route stays on this floor under the chosen settings. Turn off Stay on this floor to check connecting floors.':noTripReason();drawOverlays();}
++    // A cached campus floor renders synchronously in setLeg.
++    // Keep the immediate directions panel for asynchronous floor changes.
++    if(trip){
++      trip.opts=opts;
++      const ready=floorTemplates.has(byId.get(legMap(trip.legs[0])));
++      setLeg(0,reset);
++      if(ready)return;
++    }else{tripError=same&&settings.sameFloor&&route.journey(from,to,{...settings,startStaff:fromStaff,endStaff:toStaff})?'No route stays on this floor under the chosen settings. Turn off Stay on this floor to check connecting floors.':noTripReason();drawOverlays();}
+   }else drawOverlays();
+   panel();applyLayers();$('scroll').scrollTop=reset?0:old;
+ }

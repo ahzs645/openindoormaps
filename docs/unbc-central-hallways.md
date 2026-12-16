@@ -23,6 +23,34 @@ npm run test:pages -- --grep 'UNBC west entrance'
 
 The two browser cases load the actual bundled atlas under the Pages base path and check both route profiles on desktop and phone. The full Pages suite also checks imports, reloads and export. The broader compiler parity tests use the sibling Reviter checkout specified in the repository workflow.
 
+## Rebuild and time the SVG renderer
+
+The [viewer patch](../scripts/indoor/campus-svg.patch) applies to the unpacked December atlas from commit `32aad7b`. It keeps a parsed source for each visited campus floor (at most four), reuses the mounted drawing for a route on that floor and batches caption measurements. Building sheets and CAD comparisons still use fresh drawings. The embedded graph, planner and artwork remain unchanged. For example, **08-155 → 10-1060** follows the revised hall and measures 30.15 m. The optional CAD model overlay is a separate static drawing.
+
+To reproduce the viewer and compare it with the packaged asset, run these commands from the repository root with GNU patch and gzip installed.
+
+```sh
+work=$(mktemp -d)
+git show 32aad7b:app/campus-map/atlas.bin > "$work/before.bin"
+gzip -dc "$work/before.bin" > "$work/UNBC-Campus-Atlas.html"
+patch -d "$work" -p1 -F0 < scripts/indoor/campus-svg.patch
+gzip -dc app/campus-map/atlas.bin | cmp - "$work/UNBC-Campus-Atlas.html"
+node scripts/indoor/benchmark-campus-svg.mjs "$work/before.bin" > "$work/results.json"
+```
+
+The benchmark uses Playwright Chromium and accepts `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. It runs the two unpacked viewers in alternating order at desktop and phone sizes. After warming the drawings it times six sample buttons, grouping by whether the displayed floor changes. Version 0 is the original and version 1 is the current asset. Each record contains milliseconds from click to viewer completion (`ms`) and to a second animation frame (`frames`). Neither measures download, the entire opacity transition or the solver in isolation. The run fails if a route, view, overlay or directions digest changes.
+
+To regenerate all eight files from the developer kit, keep the scratch directory above and set `DEV` as described below. Run the synchronizer into a separate directory first.
+
+```sh
+mkdir -p "$work/app/campus-map" "$work/app/indoor-project"
+python3 -B scripts/indoor/sync-campus.py --repo "$work" \
+  --graph "$DEV/graph" --viewer "$work/UNBC-Campus-Atlas.html" \
+  --source "$DEV/inputs/levels-ramps.json" --checks "$DEV/inputs"
+```
+
+The only changes from the December package should be `atlas.bin` and the `atlas` and `asset` digests in its manifest. Compressor versions can affect the compressed digest. Check the unpacked HTML too.
+
 ## Match the offline edition
 
 The prepared visitor includes **UNBC · Central hallways** for 2D, 3D and directions. Its **Prepared project** option retains the original paths. The visitor needs its own package, manifest and associated assets. The standard Pages build can open the four-floor atlas independently.
@@ -34,7 +62,7 @@ The December development snapshot pairs OpenIndoorMaps `1b51f1e370042ecac0120869
 | Reviewed graph, `graph/publish.json` | `f68e372aef813427e9cad54ee3e76de118e1bb8a700eb67be4956baaaa156286` |
 | Prepared visitor, `UNBC.campus-viewer.zip` | `7a14cc29fed8810d863f9446a7a19d06308fe05b861ea92b047acf66e26e2991` |
 
-To compare a checkout with the issued map, extract `UNBC-OpenIndoorMaps-Developer.zip` and run the following from the repository root. Set `DEV` to the extracted developer directory.
+The original verification script pins the issued viewer and manifest. Run it on a clean checkout of `32aad7b` before applying the SVG changes. Extract `UNBC-OpenIndoorMaps-Developer.zip` and run the following from the repository root. Set `DEV` to the extracted developer directory.
 
 ```sh
 DEV=../UNBC-OpenIndoorMaps-Developer

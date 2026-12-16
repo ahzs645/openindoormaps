@@ -37,7 +37,24 @@ for (const mobile of [false, true]) {
       "Up 1 m on Floor 1 · 6 steps · 07–08 · curved steps",
     );
     await expect(directions).toContainText("Floor 1 · 33 m");
-    await atlas.getByLabel("Route profile").selectOption("nosteps");
+    const drawing = atlas.locator("#surface > svg");
+    const overlay = drawing.locator('[data-layer="trip"]');
+    await expect(overlay).toHaveCount(1);
+    const mounted = await drawing.elementHandle();
+    // Hidden marker leaders can retain line coordinates from the initial fit.
+    const renderedRoute = () =>
+      overlay.evaluate((element) => {
+        const copy = element.cloneNode(true) as Element;
+        for (const leader of copy.querySelectorAll(
+          '[data-leader][display="none"]',
+        )) {
+          leader.remove();
+        }
+        return copy.innerHTML;
+      });
+    const steps = await renderedRoute();
+    const profile = atlas.getByLabel("Route profile");
+    await profile.selectOption("nosteps");
     await expect(directions).toContainText(
       "Up 1 m on Floor 1 · Ramp · 07–08 · switchback ramp",
     );
@@ -46,6 +63,23 @@ for (const mobile of [false, true]) {
     await expect(directions).not.toContainText(
       "6 steps · 07–08 · curved steps",
     );
+    expect(await mounted.evaluate((node) => node.isConnected)).toBe(true);
+    expect(await renderedRoute()).not.toEqual(steps);
+    await profile.selectOption("walk");
+    await expect(directions).toContainText("Floor 1 · 33 m");
+    expect(await mounted.evaluate((node) => node.isConnected)).toBe(true);
+    expect(await renderedRoute()).toEqual(steps);
+
+    // A different plate must start clean and returning must restore the route.
+    await atlas.locator('[data-act="sample"][data-value="1"]').click();
+    await expect(drawing).toHaveAttribute("aria-label", /Floor 3$/);
+    await atlas.locator('[data-act="sample"][data-value="14"]').click();
+    await expect(drawing).toHaveAttribute("aria-label", /Floor 1$/);
+    await expect(directions).toContainText("Arrive at 08-S101");
+    expect(await renderedRoute()).toEqual(steps);
+    for (const layer of ["trip", "trials", "entry", "staff"]) {
+      await expect(drawing.locator(`[data-layer="${layer}"]`)).toHaveCount(1);
+    }
     expect(errors).toEqual([]);
   });
 
