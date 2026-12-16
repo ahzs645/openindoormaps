@@ -73,6 +73,11 @@
   text-align: left;
   pointer-events: auto;
 }
+.campus-landing-text[data-narrow] {
+  max-width: 110px;
+  white-space: normal;
+  text-wrap: balance;
+}
 .campus-landing:focus-visible {
   outline: 3px solid #0074bc;
   outline-offset: 1px;

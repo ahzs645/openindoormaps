@@ -1,13 +1,18 @@
 import { asItinerary, journeyLabel } from "./campus-itinerary";
 import { geographicPoint, type ProjectRoute } from "./routing";
-import type { CustomLayerInterface, Map as LibreMap } from "maplibre-gl";
+import maplibregl, {
+  type CustomLayerInterface,
+  type Map as LibreMap,
+} from "maplibre-gl";
+import {
+  placeCaption,
+  projectStrokes,
+  type MapPoint,
+  type Stroke,
+} from "./campus-caption-layout";
 import type { IndoorDataset } from "./contract";
 import type { CampusOverlay } from "./campus-hallways";
-import {
-  projectRoofLabel,
-  roofLabelCollides,
-  type LabelBox,
-} from "./roof-label-layer";
+import { projectRoofLabel, type LabelBox } from "./roof-label-layer";
 
 // Reserve space for the React visitor toolbar and native MapLibre controls
 // in browse and route views. Use rendered dimensions so changing pitch
@@ -44,6 +49,7 @@ type Pin = {
   detail: string;
   width: number;
   height: number;
+  narrow?: { w: number; h: number };
 };
 
 /** Leave six screen pixels of a short rise visible where possible. Only
@@ -69,65 +75,6 @@ export function shortRiseIconLimits(
   return limits;
 }
 
-/** Prefer a clear position beside the landing. Never move its actual anchor. */
-function place(
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  width: number,
-  height: number,
-  blocked: LabelBox[],
-  leftFirst: boolean,
-) {
-  // When landings are close, a small vertical nudge often keeps the
-  // caption beside its pin. Allow room to slide along the map edge too.
-  const centered = Math.max(3 - x, Math.min(-w / 2, width - x - w - 3));
-  const near = leftFirst ? -12 - w : 12;
-  const far = leftFirst ? 12 : -12 - w;
-  for (const [dx, dy] of [
-    [near, -h / 2],
-    [far, -h / 2],
-    // Slide beside a toolbar corner before putting the caption over a
-    // short flight between consecutive landing markers.
-    [near, 12],
-    [near, -12 - h],
-    [far, 12],
-    [far, -12 - h],
-    [centered, -12 - h],
-    [centered, 12],
-    ...[-h / 2 - 6, -h / 2 + 6, -h - 2, 2, -h / 2 - 8, -h / 2 + 8].flatMap(
-      (offset) => [
-        [near, offset],
-        [far, offset],
-      ],
-    ),
-    [10, -9 - h],
-    [-10 - w, -9 - h],
-    [10, 9],
-    [-10 - w, 9],
-  ]) {
-    const left = x + dx,
-      top = y + dy;
-    const box = {
-      left: left - 2,
-      top: top - 2,
-      right: left + w + 2,
-      bottom: top + h + 2,
-    };
-    if (
-      box.left < 0 ||
-      box.top < 0 ||
-      box.right > width ||
-      box.bottom > height ||
-      roofLabelCollides(box, blocked)
-    )
-      continue;
-    blocked.push(box);
-    return [dx, dy];
-  }
-}
-
 /** Shared visitor overlay. Project each landing at the same elevation as its
  * walking ribbon. Ground-level symbols can disappear under elevated slabs. */
 export function campusLandingLayer(
@@ -143,6 +90,7 @@ export function campusLandingLayer(
     panel: HTMLDivElement,
     active: HTMLButtonElement | undefined;
   let pins: Pin[] = [];
+  const strokes: Stroke[] = [];
   const journey = asItinerary(route);
   const endpoints: { label: HTMLSpanElement; xy: number[]; z: number }[] = [];
   function select(button?: HTMLButtonElement) {
@@ -179,6 +127,51 @@ export function campusLandingLayer(
       const levels = new Map(
         data.nativeLevels.map((l) => [l.id, l.elevationFeet]),
       );
+      // Read the same visible guides, heights and active paths as the two
+      // line layers. Only the initial pass converts geographic coordinates.
+      function project(xy: number[], feet: number, offset: number) {
+        const height =
+          datumFeet === undefined
+            ? 0
+            : (feet - datumFeet) * data.alignment.verticalMetresPerFoot +
+              offset;
+        if (!Number.isFinite(height + xy[0] + xy[1])) return;
+        return maplibregl.MercatorCoordinate.fromLngLat([xy[0], xy[1]], height);
+      }
+      function add(
+        points: (MapPoint | undefined)[],
+        priority: Stroke["priority"],
+      ) {
+        for (let i = 1; i < points.length; i++) {
+          const a = points[i - 1],
+            b = points[i];
+          if (a && b) strokes.push({ a, b, priority });
+        }
+      }
+      for (const path of guides.hallwayPaths.features) {
+        const props = path.properties;
+        if (!props) continue;
+        const z = levels.get(props.levelId);
+        add(
+          path.geometry.coordinates.map((xy, i) =>
+            project(xy, props.heightsFeet?.[i] ?? z, 0.045),
+          ),
+          props.role === "approach" ? 1 : 2,
+        );
+      }
+      for (const path of route?.paths ?? []) {
+        if (
+          shownLevels &&
+          !path.levelIds.some((level) => shownLevels.includes(level))
+        )
+          continue;
+        add(
+          path.pointsFeet.map((pt) =>
+            project(geographicPoint(data, pt), pt[2], 0.07),
+          ),
+          3,
+        );
+      }
       panel.dataset.trip = String(!!journey);
       for (const [value, terminal] of [
         ["A", journey?.departure],
@@ -380,6 +373,15 @@ export function campusLandingLayer(
         });
         return [{ pin, x, y }];
       });
+      const projected =
+        visible.length > 0 && (active || zoom >= (journey ? 16 : 18.5))
+          ? projectStrokes(
+              strokes,
+              args.defaultProjectionData.mainMatrix,
+              width,
+              height,
+            )
+          : [];
       const limits = shortRiseIconLimits(visible);
       for (const { pin } of visible) {
         if (!pin.rise) continue;
@@ -425,14 +427,12 @@ export function campusLandingLayer(
                 : "";
         pin.text.style.visibility = "hidden";
         if (!copy) continue;
-        if (
-          pin.text.textContent !== copy ||
-          open ||
-          pin.button.dataset.boarding
-        ) {
-          if (pin.text.textContent !== copy) pin.text.textContent = copy;
+        if (pin.text.textContent !== copy || !pin.width) {
+          pin.text.textContent = copy;
+          delete pin.text.dataset.narrow;
           pin.width = pin.text.offsetWidth;
           pin.height = pin.text.offsetHeight;
+          pin.narrow = undefined;
         }
         // For a close ramp/stair pair, let the captions fan out to
         // opposite sides of the group, keeping their original anchors.
@@ -445,21 +445,51 @@ export function campusLandingLayer(
                   : sum,
               0,
             );
-        const position = place(
-          x,
-          y,
-          pin.width,
-          pin.height,
-          width,
-          height,
-          blocked,
-          crowd > 0,
-        );
-        if (!position && !open) continue;
-        const [dx, dy] = position ?? [
-          Math.max(4 - x, Math.min(12, width - x - pin.width - 4)),
-          Math.max(4 - y, Math.min(12, height - y - pin.height - 4)),
-        ];
+        const attempt = (w: number, h: number) =>
+          placeCaption(
+            x,
+            y,
+            w,
+            h,
+            width,
+            height,
+            blocked,
+            crowd > 0,
+            projected,
+          );
+        let position = attempt(pin.width, pin.height);
+        let narrow = false;
+        if ((!position || position.rank > 0) && pin.width > 82 && !open) {
+          if (!pin.narrow) {
+            pin.text.dataset.narrow = "";
+            pin.narrow = { w: pin.text.offsetWidth, h: pin.text.offsetHeight };
+          }
+          const other = attempt(pin.narrow.w, pin.narrow.h);
+          if (
+            other &&
+            (!position ||
+              other.rank < position.rank ||
+              (other.rank === position.rank && other.hits < position.hits))
+          ) {
+            position = other;
+            narrow = true;
+          }
+        }
+        pin.text.toggleAttribute("data-narrow", narrow);
+        // For a crowded overview, retain the tappable icon and its full
+        // accessible name. Never place an automatic label across a trip.
+        if (
+          !open &&
+          (!position || position.rank === 3 || (!journey && position.rank >= 2))
+        )
+          continue;
+        if (position) blocked.push(position.box);
+        const dx =
+          position?.dx ??
+          Math.max(4 - x, Math.min(12, width - x - pin.width - 4));
+        const dy =
+          position?.dy ??
+          Math.max(4 - y, Math.min(12, height - y - pin.height - 4));
         pin.text.style.transform = "translate(" + dx + "px," + dy + "px)";
         pin.text.style.visibility = "visible";
       }
@@ -471,6 +501,7 @@ export function campusLandingLayer(
       panel?.remove();
       active = undefined;
       pins = [];
+      strokes.length = 0;
       endpoints.length = 0;
     },
   };
