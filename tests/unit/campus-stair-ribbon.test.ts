@@ -126,3 +126,31 @@ test("sloping guide and selected path respect the same cap depth at every pixel 
   line.dispose();
   guide.dispose();
 });
+
+test("An oblique view of a nosing leaves a bounded display lead without moving either end", () => {
+  for (const [run, lead] of [
+    [0.2, 0.04],
+    [0.28, 0.055],
+    [0.35, 0.055],
+  ]) {
+    const path: [number, number, number][] = [
+      [0, 0, 0],
+      [run, 0, 1 / 6],
+      [run * 2, 0, 1 / 3],
+      [run * 3, 0, 0.5],
+    ];
+    const guides = stairStrokeStations(path);
+    for (let i = 1; i < path.length; i++) {
+      const top = guides.find((point) => point[2] === path[i][2])!;
+      const front = (i - 0.5) * run;
+      assert.ok(Math.abs(front - top[0] - lead) < 1e-8);
+      assert.ok(top[0] > path[i - 1][0]);
+    }
+    assert.deepEqual(guides[0], path[0]);
+    assert.deepEqual(guides.at(-1), path.at(-1));
+    assert.deepEqual(
+      guides,
+      stairStrokeStations([...path].reverse()).reverse(),
+    );
+  }
+});

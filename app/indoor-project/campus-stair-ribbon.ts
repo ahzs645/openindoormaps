@@ -52,7 +52,7 @@ export function stairStrokeStations(stations: readonly XYZ[]): XYZ[] {
       // covers the width of the stroke across a curved nosing.
       const fraction = Math.max(
         endOfTread,
-        midpoint - Math.min(0.12 * run, 0.035) / stride,
+        midpoint - Math.min(0.2 * run, 0.055) / stride,
       );
       points.push([
         a[0] + (b[0] - a[0]) * fraction,
