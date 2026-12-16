@@ -3,6 +3,7 @@ import {
   visitorWallViews,
   recessedAreas,
 } from "./room-block-view";
+import { lectureRoomDetails } from "./lecture-room-details";
 import { watchCampusRouteLabels } from "./campus-route-labels";
 import { campusLandingLayer } from "./campus-landing-layer";
 import { floorHeightDatum } from "./relative-heights";
@@ -471,11 +472,19 @@ export function PreparedProjectMapLayers({
     () => nativeSurfacePerimeters(data, stairCutAreas),
     [data, stairCutAreas],
   );
+  const lecture = useMemo(
+    () =>
+      lowerAreas?.drops.size
+        ? lectureRoomDetails(data, lowerAreas.areas)
+        : undefined,
+    [data, lowerAreas],
+  );
   const wallViews = useMemo(
     () =>
       nativeVisitor
         ? visitorWallViews(exposedWalls, prepared.stairCutAreas, {
             lines: areaPerimeters,
+            rims: lecture?.rims,
             doors: display.doorFootprints,
           })
         : undefined,
@@ -484,6 +493,7 @@ export function PreparedProjectMapLayers({
       exposedWalls,
       prepared.stairCutAreas,
       areaPerimeters,
+      lecture,
       display.doorFootprints,
     ],
   );
@@ -691,6 +701,16 @@ export function PreparedProjectMapLayers({
       prepared.assumedRoomBlocks,
       layers.roomBlocks,
     ],
+  );
+  const visibleRoomSurfaces = useMemo(
+    () =>
+      lecture?.tiers.features.length
+        ? {
+            ...stairCutRooms,
+            features: [...stairCutRooms.features, ...lecture.tiers.features],
+          }
+        : stairCutRooms,
+    [lecture, stairCutRooms],
   );
   const roomPerimeters = useMemo(
     () => nativeSurfacePerimeters(data, stairCutRooms),
@@ -1493,16 +1513,20 @@ export function PreparedProjectMapLayers({
       // Retain the vector room volumes for picking. Local caps and sides draw
       // the original room rings at the same animated source heights.
       map.addLayer(
-        precisionSurfaceLayer(stairCutRooms, data.alignment.originGeographic, {
-          kind: "room",
-          perimeters: roomPerimeters,
-          relativeHeights,
-          circulationOnly,
-          selected,
-          quietRoomColors: !blocksOnly,
-          blocksOnly,
-          opacity: geometryOpacity,
-        }),
+        precisionSurfaceLayer(
+          visibleRoomSurfaces,
+          data.alignment.originGeographic,
+          {
+            kind: "room",
+            perimeters: roomPerimeters,
+            relativeHeights,
+            circulationOnly,
+            selected,
+            quietRoomColors: !blocksOnly,
+            blocksOnly,
+            opacity: geometryOpacity,
+          },
+        ),
         "project-network-line",
       );
     }
@@ -2551,6 +2575,7 @@ export function PreparedProjectMapLayers({
     layers,
     stairCutAreas,
     stairCutRooms,
+    visibleRoomSurfaces,
     display,
     connectorMarkers,
     areaPerimeters,

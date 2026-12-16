@@ -58,6 +58,7 @@ function views(
   walls: FeatureCollection<MultiPolygon>,
   floor: FeatureCollection<MultiPolygon>,
   doors?: FeatureCollection<Polygon>,
+  rims?: FeatureCollection<MultiLineString>,
 ) {
   const lines: FeatureCollection<MultiLineString> = {
     type: "FeatureCollection",
@@ -71,6 +72,7 @@ function views(
   };
   return visitorWallViews(walls, floor, {
     lines,
+    rims,
     doors: doors ?? { type: "FeatureCollection", features: [] },
   });
 }
@@ -266,4 +268,50 @@ test("bright simplified paths keep access and selection paint independent of roo
     paint({ access: "staff" }, false),
   );
   assert.equal(paint({ key: "selected" }, true), "ffe09d");
+});
+
+test("a recessed room joins the facade once and preserves its doorway without cutting an unrelated level", () => {
+  const floor = collection(slab(0, 0, 10, 10), slab(12, 0, 22, 10, 2));
+  const walls = collection(wall(0, 1, 1));
+  const rims: FeatureCollection<MultiLineString> = {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        properties: { key: "A", levelId: 1, base: 1 },
+        geometry: {
+          type: "MultiLineString",
+          coordinates: [ring(0.3, 2, 6, 8)],
+        },
+      },
+    ],
+  };
+  const door: Feature<Polygon> = {
+    type: "Feature",
+    properties: { levelId: 1, state: "closed" },
+    geometry: { type: "Polygon", coordinates: [ring(5.8, 4, 6.2, 6)] },
+  };
+  const other: Feature<Polygon> = {
+    ...door,
+    properties: { levelId: 2 },
+    geometry: { type: "Polygon", coordinates: [ring(-0.2, 4, 0.2, 6)] },
+  };
+  const { exterior } = views(
+    walls,
+    floor,
+    { type: "FeatureCollection", features: [door, other] },
+    rims,
+  );
+  const facade = exterior.features.find(
+    (f) => f.properties?.levelId === 1 && !f.properties.roomRim,
+  )!;
+  assert.equal(facade.geometry.coordinates.length, 4);
+  const rim = exterior.features.find((f) => f.properties?.roomRim === "A")!;
+  assert.equal(rim.geometry.coordinates.length, 4);
+  for (const [edge] of rim.geometry.coordinates) {
+    const xs = edge.map(([x]) => x * 111_320),
+      ys = edge.map(([, y]) => y * 111_320);
+    assert.ok(Math.max(...xs) > 5.8);
+    assert.ok(Math.max(...ys) < 4 || Math.min(...ys) > 6);
+  }
 });

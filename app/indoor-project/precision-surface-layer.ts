@@ -23,6 +23,7 @@ type SurfaceKind = "floor" | "room";
 type SurfaceProperties = {
   nativeFloor?: boolean;
   recessTop?: number;
+  tierFraction?: number;
   circulation?: boolean;
   access?: string;
   key?: string;
@@ -331,6 +332,9 @@ export function precisionSurfaceMesh(
         properties: {
           nativeFloor: p.nativeFloor,
           ...(recess ? { recessTop: sideTop } : {}),
+          ...(Number.isFinite(p.tierFraction)
+            ? { tierFraction: p.tierFraction }
+            : {}),
           circulation: p.circulation,
           access: p.access,
           key: p.key,
@@ -379,6 +383,13 @@ export function precisionSurfaceColor(
   quietRoomColors = false,
   blocksOnly = false,
 ) {
+  // The riser can face away from the camera. A gradual tint still separates
+  // adjacent steps in plan-like views, including when the room is selected.
+  if (p.tierFraction !== undefined)
+    return new THREE.Color(p.key === selected ? "#ffbd63" : "#f6a843").lerp(
+      new THREE.Color(p.key === selected ? "#fff3c7" : "#ffda92"),
+      p.tierFraction,
+    );
   if (p.recessTop !== undefined && p.key !== selected)
     return new THREE.Color("#ffd28c");
   if (
@@ -472,7 +483,10 @@ export function precisionSurfaceLayer(
             depthTest: true,
             depthWrite: true,
             polygonOffset: true,
-            polygonOffsetFactor: -bias,
+            // Slope-scaled offsets pushed floor and tread paint through
+            // nearby walls at oblique angles. Order coplanar surfaces by
+            // depth units alone, independent of screen scale.
+            polygonOffsetFactor: 0,
             polygonOffsetUnits: -bias,
           }),
       );
@@ -647,14 +661,17 @@ export function precisionSurfaceLayer(
         if (options.kind === "room")
           geometry.getAttribute("position").needsUpdate = true;
         for (const range of built.sides.ranges) {
-          const color = precisionSurfaceColor(
-              range.properties,
-              options.kind,
-              options.selected ?? "",
-              progress,
-              options.quietRoomColors,
-              options.blocksOnly,
-            ),
+          const color =
+              range.properties.recessTop === undefined
+                ? precisionSurfaceColor(
+                    range.properties,
+                    options.kind,
+                    options.selected ?? "",
+                    progress,
+                    options.quietRoomColors,
+                    options.blocksOnly,
+                  )
+                : new THREE.Color("#d9d6d0"),
             z = range.base + (range.top - range.base) * progress;
           for (let i = range.start; i < range.start + range.count; i++) {
             sideColors[i * 3] = color.r;

@@ -256,10 +256,14 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
   function facade(
     lines: FeatureCollection<MultiLineString>,
     doors: FeatureCollection<Polygon>,
+    rims?: FeatureCollection<MultiLineString>,
   ) {
-    const openings = new Uint8Array(mask.length);
+    // A door on another storey must not punch a gap in a wall above it.
+    // Zero means no door, one means unknown or overlapping door levels.
+    const openings = new Uint16Array(mask.length);
     for (const f of doors.features) {
       const pts = f.geometry.coordinates[0];
+      const doorLevel = levels.get(f.properties?.levelId) ?? 1;
       if (!pts?.length) continue;
       const xs = pts.map(x),
         ys = pts.map(y);
@@ -271,14 +275,53 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
         r <= Math.min(height - 1, Math.ceil(Math.max(...ys)) + 1);
         r++
       )
-        openings.fill(1, r * width + left, r * width + right);
+        for (let i = r * width + left; i < r * width + right; i++)
+          openings[i] =
+            openings[i] && openings[i] !== doorLevel ? 1 : doorLevel;
     }
     const features: Shapes["features"] = [];
-    for (const f of lines.features) {
+    // Join a recessed room to an existing facade or shared return. Only
+    // presentation outlines snap. The original slab and door rings stay put.
+    const runs: { a: Position; b: Position; base: number }[] = [];
+    const nearest = (q: Position, base: number, limit: number) => {
+      let best = q;
+      for (const { a, b, base: z } of runs) {
+        if (Math.abs(z - base) > 0.001) continue;
+        const vx = (b[0] - a[0]) * dx,
+          vy = (b[1] - a[1]) * dy;
+        const wx = (q[0] - a[0]) * dx,
+          wy = (q[1] - a[1]) * dy;
+        if (
+          Math.abs(wx) > Math.abs(vx) + limit ||
+          Math.abs(wy) > Math.abs(vy) + limit
+        )
+          continue;
+        const t = Math.max(
+          0,
+          Math.min(1, (wx * vx + wy * vy) / (vx * vx + vy * vy)),
+        );
+        const distance = Math.hypot(wx - t * vx, wy - t * vy);
+        if (distance < limit) {
+          limit = distance;
+          best = [a[0] + (t * vx) / dx, a[1] + (t * vy) / dy];
+        }
+      }
+      return best;
+    };
+    for (const f of [...lines.features, ...(rims?.features ?? [])]) {
       const p = f.properties;
-      if (!p?.nativeFloor || !Number.isFinite(p.base)) continue;
+      if (!p || !Number.isFinite(p.base)) continue;
+      const rim = !p.nativeFloor && rims?.features.includes(f);
+      if (!p.nativeFloor && !rim) continue;
+      const level = levels.get(p.levelId);
+      const lower = rim ? levels.get(p.lowerLevelId) : undefined;
+      if (level === undefined) continue;
+      const newRuns: typeof runs = [];
       const coordinates: MultiPolygon["coordinates"] = [];
-      for (const ring of f.geometry.coordinates) {
+      for (const sourceRing of f.geometry.coordinates) {
+        const ring = rim
+          ? sourceRing.map((q) => nearest(q, p.base, 0.65))
+          : sourceRing;
         for (let j = 1; j < ring.length; j++) {
           const a = ring[j - 1],
             b = ring[j];
@@ -291,6 +334,15 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
             a[0] + (along * vx - across * vy) / length / dx,
             a[1] + (along * vy + across * vx) / length / dy,
           ];
+          // Do not stack another band over an existing shared boundary.
+          if (
+            rim &&
+            [0.1, 0.5, 0.9].every((t) => {
+              const q = point(t * length, 0);
+              return nearest(q, p.base, 0.25) !== q;
+            })
+          )
+            continue;
           let start = -1;
           for (let k = 0; k <= steps; k++) {
             const centre = point(((k + 0.5) * length) / steps, 0);
@@ -301,17 +353,29 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
               mask[Math.round(y(inside)) * width + Math.round(x(inside))];
             const r =
               mask[Math.round(y(outside)) * width + Math.round(x(outside))];
-            const level = levels.get(p.levelId);
             if (
               k < steps &&
-              !openings[i] &&
-              ((l === 1 && r === level) || (r === 1 && l === level))
+              openings[i] !== 1 &&
+              openings[i] !== level &&
+              (rim
+                ? l === level ||
+                  r === level ||
+                  mask[i] === level ||
+                  (lower !== undefined &&
+                    (l === lower || r === lower || mask[i] === lower))
+                : (l === 1 && r === level) || (r === 1 && l === level))
             ) {
               if (start < 0) start = k;
             } else if (start >= 0) {
               const half = 0.095;
               const from = (start * length) / steps - half,
                 to = (k * length) / steps + half;
+              if (rims?.features.length)
+                newRuns.push({
+                  a: point(from + half, 0),
+                  b: point(to - half, 0),
+                  base: p.base,
+                });
               const corner = point(from, -half);
               coordinates.push([
                 [
@@ -327,6 +391,7 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
           }
         }
       }
+      for (const run of newRuns) runs.push(run);
       if (coordinates.length > 0)
         features.push({
           type: "Feature",
@@ -334,6 +399,7 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
           properties: {
             levelId: p.levelId,
             kind: "wall",
+            ...(rim ? { roomRim: p.key } : {}),
             base: p.base,
             height: p.base + EXPOSED_WALL_HEIGHT_METRES,
           },
@@ -354,6 +420,7 @@ export function visitorWallViews(
   outline: {
     lines: FeatureCollection<MultiLineString>;
     doors: FeatureCollection<Polygon>;
+    rims?: FeatureCollection<MultiLineString>;
   },
 ) {
   const empty: Shapes = { type: "FeatureCollection", features: [] };
@@ -394,6 +461,6 @@ export function visitorWallViews(
       : walls;
   return {
     detailed,
-    exterior: grid.facade(outline.lines, outline.doors),
+    exterior: grid.facade(outline.lines, outline.doors, outline.rims),
   };
 }

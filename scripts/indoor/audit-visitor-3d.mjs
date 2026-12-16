@@ -1,5 +1,9 @@
 // Run with node --import tsx against a local progressive visitor data directory.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { unzipSync } from "fflate";
+import { fetchHostedProject } from "../../app/indoor-project/hosted-project.ts";
+import { lectureRoomDetails } from "../../app/indoor-project/lecture-room-details.ts";
 import process from "node:process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -40,6 +44,28 @@ async function readJson(id) {
 }
 
 const shell = await readJson(manifest.shellAssetId);
+
+// The lightweight shell omits native seating. Accept a matching, local
+// hosted project for the same source checks that the full viewer performs.
+async function readViewer(directory) {
+  const { bytes, sha256 } = await fetchHostedProject(
+    "https://local.invalid/project.json",
+    {
+      signal: new AbortController().signal,
+      fetcher: async (url) =>
+        new Response(await readFile(join(directory, new URL(url).pathname))),
+    },
+  );
+  assert.equal(sha256, manifest.provenance.packageSha256);
+  const name = "viewer/indoor.json";
+  const indoor = unzipSync(bytes, { filter: (f) => f.name === name })[name];
+  assert.equal(
+    createHash("sha256").update(indoor).digest("hex"),
+    manifest.provenance.datasetSha256,
+  );
+  return JSON.parse(new TextDecoder().decode(indoor));
+}
+const viewer = process.argv[3] ? await readViewer(process.argv[3]) : undefined;
 function repeatedCuts(walls) {
   const levels = new Map(),
     repeated = new Set();
@@ -69,7 +95,9 @@ async function review(scope) {
     floor.stairCutRooms,
   );
   const blocks = closedRoomBlocks(floor.stairCutRooms, records);
+  const lecture = viewer ? lectureRoomDetails(viewer, areas) : undefined;
   const { detailed, exterior } = visitorWallViews(source, areas, {
+    rims: lecture?.rims,
     lines: nativeSurfacePerimeters(shell, areas),
     doors: doorFootprints,
   });
@@ -92,14 +120,39 @@ async function review(scope) {
   );
   for (const { properties: p } of exterior.features)
     assert.equal(p.base, slabBases.get(p.levelId), scope.label);
+  const tiers = {};
+  if (lecture) {
+    for (const { properties: p } of lecture.tiers.features) {
+      const room = areas.features.find(
+        (f) => f.properties.key === p.key,
+      )?.properties;
+      assert.ok(
+        room &&
+          drops.has(p.key) &&
+          room.floorTop === p.base &&
+          p.height > p.base &&
+          p.height < room.recessTop,
+        scope.label,
+      );
+      const number = records.find((r) => r.key === p.key)?.number ?? p.key;
+      (tiers[number] ??= []).push(Number((p.height - room.base).toFixed(4)));
+    }
+    for (const { properties: p } of lecture.rims.features)
+      assert.ok(
+        exterior.features.some((f) => f.properties.roomRim === p.key),
+        scope.label,
+      );
+  }
   return {
     scope: scope.label,
+    ...(lecture ? { tierElevationsAboveSlabMetres: tiers } : {}),
     source: source.features.length,
     detailed: detailed.features.length,
     repeatedBefore: repeatedCuts(source),
     repeatedAfter: repeats,
     facadeSegments: exterior.features.reduce(
-      (sum, f) => sum + f.geometry.coordinates.length,
+      (sum, f) =>
+        sum + (f.properties.roomRim ? 0 : f.geometry.coordinates.length),
       0,
     ),
     roomBlocks: blocks.features.length,
