@@ -94,6 +94,9 @@ export function CampusViewer({
             <ArrowLeft size={17} /> Workspaces
           </Link>
         )}
+        {!onBack && hash !== null && (
+          <Link to={"/projects/campus/3d" + search}>3D map</Link>
+        )}
         <span>
           <b className="campus-wordmark">OpenIndoorMaps · </b>Campus model
         </span>

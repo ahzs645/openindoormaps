@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { test } from "node:test";
+import { gunzipSync } from "node:zlib";
+import { decodeScene, floorJourney } from "../../app/campus-map/scene-data";
+import info from "../../app/campus-map/scene/scene.json";
+import places from "../../app/campus-map/scene/places.json";
+import {
+  makeCentralSolver,
+  type CentralData,
+} from "../../app/campus-map/solve";
+import { campusViewerHash } from "../../app/indoor-project/campus-link";
+
+const base = new URL("../../app/campus-map/", import.meta.url);
+const data: CentralData = JSON.parse(
+  readFileSync(new URL("network.json", base), "utf8"),
+);
+const stops = new Set<string>(
+  JSON.parse(readFileSync(new URL("stops.json", base), "utf8")),
+);
+const directory = new Map(data.places.map((p) => [p.key, p.n]));
+const asset = (id: string) =>
+  readFileSync(new URL("scene/" + id + ".bin", base));
+
+test("Public 3D contains only simplified drawings and a subset of atlas stops", () => {
+  assert.equal(info.graph, data.graph);
+  const drawings = ["1", "2", "3", "4", "B", "campus"];
+  assert.deepEqual(
+    readdirSync(new URL("scene/", base)).sort(),
+    [...drawings.map((id) => id + ".bin"), "places.json", "scene.json"].sort(),
+  );
+  assert.equal(
+    new Set(places.map((p) => p.label.toLowerCase())).size,
+    places.length,
+  );
+  for (const p of places) {
+    assert.deepEqual(Object.keys(p).sort(), [
+      "floor",
+      "key",
+      "label",
+      "number",
+    ]);
+    assert.equal(directory.get(p.key), p.number);
+    assert.ok(stops.has(p.key));
+    assert.ok(
+      campusViewerHash("?to=" + encodeURIComponent(p.key) + "&profile=walk"),
+      p.number,
+    );
+  }
+  for (const id of drawings) {
+    const bytes = asset(id);
+    const config = info.floors[id as keyof typeof info.floors];
+    assert.equal(
+      createHash("sha256").update(bytes).digest("hex"),
+      id === "campus" ? info.outline : config.hash,
+    );
+    const scene = decodeScene(gunzipSync(bytes));
+    assert.ok(scene.common > 0 && scene.labels.length > 0);
+    assert.equal(scene.positions.length, scene.colors.length);
+    assert.equal(scene.indices.length > scene.solidEnd, config?.steps ?? false);
+    const roomNumbers = new Set(
+      places.filter((p) => p.floor === id).map((p) => p.number),
+    );
+    for (const [text] of scene.labels) {
+      if (id === "campus") assert.match(text, /^\d{2}$/);
+      else assert.ok(roomNumbers.has(text), id + " " + text);
+    }
+  }
+});
+
+test("Reject malformed and out-of-bounds triangles before upload", () => {
+  const bytes = gunzipSync(asset("campus"));
+  assert.throws(
+    () => decodeScene(bytes.subarray(0, 100)),
+    /Invalid campus drawing/,
+  );
+  bytes.writeInt32LE(-1, 20 + 16 * bytes.readUInt32LE(4));
+  assert.throws(() => decodeScene(bytes), /Invalid campus triangle/);
+});
+
+test("Projection keeps the original central path, elevation and endpoints", () => {
+  const solve = makeCentralSolver(data);
+  const key = (label: string) => places.find((p) => p.label === label)!.key;
+  const response = solve({
+    from: key("08-155"),
+    to: key("10-1060"),
+    mode: "walk",
+    closed: [],
+  });
+  if ("error" in response) assert.fail(response.error);
+  const { path } = response;
+  const original = structuredClone(path);
+  const floor = floorJourney(path, "1");
+  assert.equal(path.metres.toFixed(1), "30.1");
+  assert.equal(floor.segments.length, 21);
+  assert.deepEqual(
+    floor.stops.map((p) => p.label),
+    ["A", "B"],
+  );
+  assert.deepEqual(floor.segments[0][0], floor.stops[0].point);
+  assert.deepEqual(floor.segments.at(-1)?.at(-1), floor.stops[1].point);
+  assert.deepEqual(floorJourney(path, "2"), { segments: [], stops: [] });
+  assert.deepEqual(path, original);
+});

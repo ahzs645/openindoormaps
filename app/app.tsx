@@ -8,6 +8,7 @@ const ViewerModePage = lazy(() => import("~/pages/viewer-mode-page"));
 const ViewerModesPage = lazy(() => import("~/pages/viewer-modes-page"));
 const WelcomePage = lazy(() => import("~/pages/welcome-page"));
 const IndoorProjectPage = lazy(() => import("~/pages/indoor-project-page"));
+const CampusScenePage = lazy(() => import("~/campus-map/scene-page"));
 const CampusPage = lazy(() => import("~/campus-map/campus-view"));
 const ProjectDownloadPage = lazy(() => import("~/pages/project-download-page"));
 const ProgressiveVisitorPage = lazy(
@@ -33,6 +34,7 @@ export default function App() {
             path="/imports/revit/:importId"
             element={<RevitImportPage />}
           />
+          <Route path="/projects/campus/3d" element={<CampusScenePage />} />
           <Route path="/projects/campus" element={<CampusPage />} />
           <Route path="/projects/indoor" element={<IndoorProjectPage />} />
           <Route path="/projects/download" element={<ProjectDownloadPage />} />

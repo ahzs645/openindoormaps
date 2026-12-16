@@ -8,7 +8,51 @@ Open **Directions**, select **07-179** and **08-S101**, and show the route. Walk
 
 Campus floors group nearby elevations for display. The route keeps the physical elevations, landings, and signed height changes. An open hall can have several names. A named area or a nearby door alone does not establish a passage. Follow local signs, access policies, and current lift information.
 
-## Open the same trip in 3D
+## Open the simplified 3D map
+
+Choose **UNBC · 3D campus map** on the home screen or **3D map** in the
+atlas. The public route is `#/projects/campus/3d`. It works without an import.
+Tap a building or zoom in for rooms. Use **Fit campus** for the outlines.
+On Floor 1, **Theatre steps** shows the stepped seating instead of solid rooms.
+To check the central path, choose **Try 08-155 to 10-1060** and **Get directions**.
+The trip is 30.1 m. **Step-by-step directions in 2D** opens the same endpoints
+and profile in the atlas. Check access in person.
+
+The first drawing is the campus outline. After it renders, a worker fetches,
+checks and decodes the selected floor in the background. The renderer prepares
+the graphics buffers offscreen. Zooming before completion leaves the outline
+visible until the floor is ready. One floor covers all its connected buildings,
+so panning between them needs no further download. The map retains two floor
+drawings and cancels stale downloads. Tap a floor to load it directly.
+
+Building heights are schematic. Each simplified floor contains local triangles,
+colours and selected atlas labels. Public labels use existing atlas destinations.
+The route worker still uses the central graph and access filters. The 3D view
+projects the route onto each floor separately. It does not infer paths or public
+access from drawing gaps. The detailed viewer, authoring files, room records,
+selection polygons and native-height layers remain separate.
+
+### Refresh the public drawings
+
+Use the checked private export under **Export compact 3D floors** below. From
+the repository root, run the following with the matching private data directory
+and the compact index digest. Keep that directory outside the Pages build.
+
+```sh
+node --max-old-space-size=6200 --import tsx scripts/indoor/export-campus-scene.mjs \
+  "$ROOT/data" "$FLOOR_SHA" app/campus-map/scene
+node --import tsx --test tests/unit/campus-scene.test.ts
+npm run build:pages
+npm run test:pages -- --grep 'public 3D map'
+```
+
+Review the six drawing files, the public stop list and the drawing manifest
+before committing them. The scene must match the public graph revision.
+Only the five occupied floor choices and the outline are included. The
+combined and reference views remain in the private export. Preserve the
+compressed drawing bytes when hosting the static files.
+
+## Inspect the detailed local 3D project
 
 Use the local **UNBC · Central hallways** project in OpenIndoorMaps. The public `#/projects/campus` link opens the self-contained 2D atlas. The 3D workspace at `#/projects/indoor` needs the matching visitor data. Its project, progressive manifest and prepared assets are separate from this repository.
 

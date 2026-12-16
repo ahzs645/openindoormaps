@@ -85,6 +85,18 @@ export default function WelcomePage() {
               </Link>
             )}
             <Link
+              to="/projects/campus/3d"
+              className="flex items-center gap-3 rounded-lg border border-teal-800 bg-teal-800 p-4 text-white hover:bg-teal-900"
+            >
+              <Building2 className="size-5 shrink-0" />
+              <span>
+                <span className="block font-medium">UNBC · 3D campus map</span>
+                <span className="block text-sm text-teal-50">
+                  Zoom from buildings to rooms and get directions
+                </span>
+              </span>
+            </Link>
+            <Link
               to="/projects/campus"
               className="flex items-center gap-3 rounded-lg border border-teal-600 bg-card p-4 hover:bg-secondary"
             >

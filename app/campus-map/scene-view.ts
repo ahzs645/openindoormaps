@@ -1,0 +1,473 @@
+import * as THREE from "three";
+import { MapControls } from "three/examples/jsm/controls/MapControls.js";
+import type { CampusFloor } from "../indoor-project/campus-link";
+import type { CentralPath } from "./solve";
+import { type SceneData, floorJourney } from "./scene-data";
+import info from "./scene/scene.json";
+import manifest from "./manifest.json";
+
+const urls = import.meta.glob<string>("./scene/*.bin", {
+  query: "?url&no-inline",
+  import: "default",
+  eager: true,
+});
+type Level = CampusFloor | "campus";
+type State = "outline" | "loading" | "ready" | "failed" | "unavailable";
+type Point = [number, number, number];
+
+function createMesh(data: SceneData) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
+  g.setAttribute("color", new THREE.BufferAttribute(data.colors, 3, true));
+  g.setIndex(new THREE.BufferAttribute(data.indices, 1));
+  g.computeBoundingBox();
+  // The exported RGB bytes are already display colours.
+  const mat = new THREE.ShaderMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    vertexShader: `varying vec3 tint;
+    void main(){tint=color;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    fragmentShader: `varying vec3 tint;
+    void main(){gl_FragColor=vec4(tint,1.0);}`,
+  });
+
+  function mode(steps: boolean) {
+    g.clearGroups();
+    const hasSteps = data.solidEnd < data.indices.length;
+    if (steps && hasSteps) {
+      g.addGroup(0, data.common, 0);
+      g.addGroup(data.solidEnd, data.indices.length - data.solidEnd, 0);
+    } else g.addGroup(0, data.solidEnd, 0);
+  }
+  mode(false);
+  // Groups are applied by WebGLRenderer for a material array.
+  const object = new THREE.Mesh(g, [mat]);
+  return {
+    object,
+    labels: data.labels,
+    mode,
+    dispose() {
+      g.dispose();
+      mat.dispose();
+    },
+  };
+}
+type Drawing = ReturnType<typeof createMesh>;
+
+export function createCampusView(
+  host: HTMLElement,
+  initial: CampusFloor,
+  notify: (state: State) => void,
+  select: (room: string) => void,
+) {
+  if (info.graph !== manifest.graph) throw new Error("Campus graph changed");
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  const canvas = renderer.domElement;
+  const overlay = document.createElement("canvas");
+  const ctx = overlay.getContext("2d")!;
+  canvas.setAttribute("aria-label", "3D campus map");
+  overlay.setAttribute("aria-hidden", "true");
+  overlay.style.pointerEvents = "none";
+  host.append(canvas, overlay);
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 3000);
+  const controls = new MapControls(camera, canvas);
+  controls.zoomToCursor = true;
+  controls.minPolarAngle = 0.08;
+  controls.maxPolarAngle = 1.2;
+  controls.enableDamping = false;
+  const scene = new THREE.Scene();
+  let w = 0,
+    h = 0,
+    frame = 0,
+    disposed = false,
+    level = initial,
+    steps = false;
+  let shell: Drawing | undefined, active: Drawing | undefined;
+  let firstFrame = 0,
+    worker: Worker | undefined,
+    shown = false;
+  let route: CentralPath | undefined,
+    journey: ReturnType<typeof floorJourney> | undefined;
+  const cache = new Map<CampusFloor, Drawing>();
+  let hits: { x: number; y: number; text: string; point: Point }[] = [];
+  const project = (p: Point) => {
+    const v = new THREE.Vector3(...p).project(camera);
+    return [((v.x + 1) * w) / 2, ((1 - v.y) * h) / 2];
+  };
+  const mid = new THREE.Vector3();
+  let reveal = false;
+  let fitScale = 1;
+  let hovered = false;
+  function drawText(text: string, x: number, y: number, major: boolean) {
+    ctx.font = major ? "600 12px system-ui" : "600 11px system-ui";
+    const width = ctx.measureText(text).width + 14;
+    ctx.fillStyle = major ? "rgba(255,255,255,.94)" : "rgba(255,255,255,.82)";
+    ctx.beginPath();
+    ctx.roundRect(x - width / 2, y - 10, width, 20, 6);
+    ctx.fill();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#203f49";
+    ctx.fillText(text, x, y);
+  }
+  function paint() {
+    if (!shell || disposed) return;
+    shown = !!active && camera.zoom >= fitScale * 1.5;
+    shell.object.visible = !shown;
+    if (active) active.object.visible = shown;
+    const current = shown && active ? active : shell;
+    host.dataset.layer = shown ? "interior" : "outline";
+    renderer.render(scene, camera);
+    ctx.clearRect(0, 0, w, h);
+    hits = [];
+    if (!shown || camera.zoom >= 7) {
+      for (const [n, x, y, z] of current.labels) {
+        const point: Point = [x / 1000, y / 1000, z / 1000];
+        const [a, b] = project(point);
+        if (
+          a < 15 ||
+          a > w - 15 ||
+          b < 8 ||
+          b > h - 8 ||
+          hits.some(
+            (t) =>
+              Math.abs(t.x - a) < (shown ? 68 : 92) && Math.abs(t.y - b) < 23,
+          )
+        )
+          continue;
+        drawText(shown ? n : "Building " + n, a, b, !shown);
+        hits.push({ x: a, y: b, text: n, point });
+      }
+    }
+    if (journey && shown) {
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      for (const segment of journey.segments)
+        segment.forEach((p, i) => {
+          const [a, b] = project(p);
+          if (i === 0) ctx.moveTo(a, b);
+          else ctx.lineTo(a, b);
+        });
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = "#fff";
+      ctx.stroke();
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = "#073bb9";
+      ctx.stroke();
+      for (const stop of journey.stops) {
+        const [x, y] = project(stop.point);
+        if (stop.label.length > 1) {
+          drawText(stop.label, x, y, true);
+          continue;
+        }
+        ctx.beginPath();
+        ctx.arc(x, y, 11, 0, Math.PI * 2);
+        ctx.fillStyle = stop.label === "A" ? "#00665b" : "#9c3155";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#fff";
+        ctx.stroke();
+        ctx.font = "700 12px system-ui";
+        ctx.fillStyle = "#fff";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(stop.label, x, y);
+      }
+    }
+  }
+  function change() {
+    if (disposed || frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      paint();
+    });
+  }
+  function focus(target: THREE.Vector3, scale: number) {
+    camera.position.sub(controls.target).add(target);
+    controls.target.copy(target);
+    camera.zoom = Math.min(controls.maxZoom, Math.max(controls.minZoom, scale));
+    camera.updateProjectionMatrix();
+    controls.update();
+    change();
+  }
+  function fit() {
+    if (!shell) return;
+    const bounds = shell.object.geometry.boundingBox!;
+    bounds.getCenter(mid);
+    // Present the long campus axis across a desktop and down a phone.
+    const landscape = w > h * 1.1;
+    const angle = landscape ? -1.19 : -0.16;
+    camera.position
+      .copy(mid)
+      .add(
+        new THREE.Vector3(650 * Math.sin(angle), 680, 650 * Math.cos(angle)),
+      );
+    controls.target.copy(mid);
+    camera.lookAt(mid);
+    camera.updateMatrixWorld();
+    const screen = new THREE.Box3();
+    const attr = shell.object.geometry.getAttribute("position");
+    const pos = new THREE.Vector3();
+    for (let i = 0; i < attr.count; i++)
+      screen.expandByPoint(
+        pos
+          .fromBufferAttribute(attr, i)
+          .applyMatrix4(camera.matrixWorldInverse),
+      );
+    const span = screen.getSize(new THREE.Vector3());
+    fitScale = Math.min((w - 68) / span.x, (h - 70) / span.y) * 0.91;
+    fitScale = Math.max(0.15, fitScale);
+    controls.minZoom = fitScale * 0.75;
+    controls.maxZoom = Math.max(42, fitScale * 24);
+    focus(mid, fitScale);
+  }
+  function resize() {
+    const old = w;
+    w = host.clientWidth;
+    h = host.clientHeight;
+    if (!w || !h) return;
+    const scale = Math.min(window.devicePixelRatio, 2);
+    renderer.setPixelRatio(scale);
+    renderer.setSize(w, h, false);
+    overlay.width = w * scale;
+    overlay.height = h * scale;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    camera.left = -w / 2;
+    camera.right = w / 2;
+    camera.top = h / 2;
+    camera.bottom = -h / 2;
+    camera.updateProjectionMatrix();
+    if (old && !shown && !journey && !reveal && camera.zoom < fitScale * 1.5)
+      fit();
+    change();
+  }
+  function focusJourney() {
+    journey = route ? floorJourney(route, level) : undefined;
+    if (!journey) {
+      change();
+      return;
+    }
+    const points = [
+      ...journey.segments.flat(),
+      ...journey.stops.map((s) => s.point),
+    ].map((p) => new THREE.Vector3(...p));
+    if (points.length === 0) {
+      change();
+      return;
+    }
+    const box = new THREE.Box3().setFromPoints(points),
+      span = box.getSize(new THREE.Vector3()).length();
+    focus(
+      box.getCenter(new THREE.Vector3()),
+      Math.max(fitScale * 1.65, (Math.min(w, h) * 0.72) / Math.max(24, span)),
+    );
+  }
+  function showDrawing(d: Drawing) {
+    active = d;
+    d.mode(steps);
+    scene.add(d.object);
+    if (reveal && !journey?.segments.length && !journey?.stops.length) {
+      const box = d.object.geometry.boundingBox!;
+      const t = controls.target;
+      if (
+        camera.zoom < fitScale * 1.5 ||
+        t.x < box.min.x ||
+        t.x > box.max.x ||
+        t.z < box.min.z ||
+        t.z > box.max.z
+      ) {
+        const span = box.getSize(new THREE.Vector3()).length();
+        focus(
+          box.getCenter(new THREE.Vector3()),
+          Math.max(fitScale * 1.55, (Math.min(w, h) * 0.83) / span),
+        );
+      }
+    }
+    reveal = false;
+    // Warm vertex/index buffers without ever showing both layers on screen.
+    const target = new THREE.WebGLRenderTarget(1, 1);
+    shell!.object.visible = false;
+    d.object.visible = true;
+    renderer.setRenderTarget(target);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    target.dispose();
+    paint();
+    notify("ready");
+  }
+  function load(id: Level) {
+    worker?.terminate();
+    const next = new Worker(new URL("scene.worker.ts", import.meta.url), {
+      type: "module",
+    });
+    worker = next;
+    const fail = () => {
+      if (next !== worker || disposed) return;
+      next.terminate();
+      notify("failed");
+    };
+    next.addEventListener("error", fail);
+    next.addEventListener(
+      "message",
+      ({ data }: MessageEvent<SceneData | null>) => {
+        if (next !== worker || disposed) return;
+        if (!data) {
+          fail();
+          return;
+        }
+        next.terminate();
+        const drawing = createMesh(data);
+        if (id === "campus") {
+          shell = drawing;
+          scene.add(drawing.object);
+          fit();
+          paint();
+          // Wait for a real frame before beginning the floor download, even when
+          // both binaries and the module are already in the HTTP cache.
+          firstFrame = requestAnimationFrame(() => {
+            firstFrame = requestAnimationFrame(() => {
+              if (!disposed) {
+                firstFrame = 0;
+                notify("loading");
+                load(level);
+              }
+            });
+          });
+        } else {
+          if (cache.size >= 2) {
+            const victim = cache.keys().next().value!;
+            cache.get(victim)!.dispose();
+            cache.delete(victim);
+          }
+          cache.set(id, drawing);
+          showDrawing(drawing);
+        }
+      },
+    );
+    next.postMessage({
+      url: new URL(urls["./scene/" + id + ".bin"], location.href).href,
+      hash: id === "campus" ? info.outline : info.floors[id].hash,
+    });
+  }
+  function setFloor(id: CampusFloor) {
+    level = id;
+    reveal = true;
+    if (!shell || firstFrame) return;
+
+    worker?.terminate();
+    worker = undefined;
+    if (active) scene.remove(active.object);
+    active = undefined;
+    focusJourney();
+    const cached = cache.get(id);
+    if (cached) showDrawing(cached);
+    else {
+      paint();
+      notify("loading");
+      load(id);
+    }
+  }
+  let down = [0, 0];
+  const start = (e: PointerEvent) => {
+    down = [e.clientX, e.clientY];
+  };
+  function click(e: MouseEvent) {
+    if (Math.hypot(down[0] - e.clientX, down[1] - e.clientY) > 5) return;
+    const hit = hits.find(
+      (t) =>
+        Math.abs(t.x - e.offsetX) < (shown ? 32 : 45) &&
+        Math.abs(t.y - e.offsetY) < 14,
+    );
+    if (hit && shown) select(hit.text);
+    if (shown) return;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(
+      new THREE.Vector2((e.offsetX / w) * 2 - 1, 1 - (e.offsetY / h) * 2),
+      camera,
+    );
+    const point = hit
+      ? new THREE.Vector3(...hit.point)
+      : shell && ray.intersectObject(shell.object)[0]?.point;
+    if (point) {
+      reveal = false;
+      point.y = 2;
+      focus(point, Math.max(fitScale * 2.2, Math.min(w, h) / 75));
+    }
+  }
+  function pointer(e: PointerEvent) {
+    const on = hits.some(
+      (t) =>
+        Math.abs(t.x - e.offsetX) < (shown ? 32 : 45) &&
+        Math.abs(t.y - e.offsetY) < 14,
+    );
+    if (on !== hovered) {
+      canvas.style.cursor = on ? "pointer" : "grab";
+      hovered = on;
+    }
+  }
+  resize();
+  const watcher = new ResizeObserver(resize);
+  watcher.observe(host);
+  controls.addEventListener("change", change);
+  canvas.addEventListener("pointerdown", start);
+  canvas.addEventListener("click", click);
+  canvas.addEventListener("pointermove", pointer);
+  notify("outline");
+  load("campus");
+  return {
+    fit() {
+      reveal = false;
+      fit();
+    },
+    setFloor,
+    zoom(factor: number) {
+      reveal = false;
+      focus(controls.target, camera.zoom * factor);
+    },
+    tilt(delta: number) {
+      const from = camera.position.clone().sub(controls.target);
+      const spherical = new THREE.Spherical().setFromVector3(from);
+      spherical.phi = Math.max(
+        controls.minPolarAngle,
+        Math.min(controls.maxPolarAngle, spherical.phi + delta),
+      );
+      camera.position
+        .copy(controls.target)
+        .add(from.setFromSpherical(spherical));
+      controls.update();
+      change();
+    },
+    setSteps(value: boolean) {
+      steps = value;
+      active?.mode(value);
+      change();
+    },
+    setRoute(value: CentralPath | undefined) {
+      route = value;
+      focusJourney();
+    },
+    retry() {
+      if (shell) setFloor(level);
+      else {
+        notify("outline");
+        load("campus");
+      }
+    },
+    dispose() {
+      disposed = true;
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(firstFrame);
+      watcher.disconnect();
+      worker?.terminate();
+      controls.dispose();
+      shell?.dispose();
+      for (const d of cache.values()) d.dispose();
+      renderer.dispose();
+      canvas.remove();
+      overlay.remove();
+    },
+  };
+}
+export type CampusView = ReturnType<typeof createCampusView>;
+export type SceneStatus = State;

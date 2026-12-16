@@ -189,3 +189,53 @@ for (const mobile of [false, true]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("The public 3D map paints the campus before preloading one interior", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const files: string[] = [];
+  let resume!: () => void;
+  const delay = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.context().route("**/*.bin", async (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    files.push(name.split("-")[0]);
+    if (name.startsWith("1-")) await delay;
+    await route.continue();
+  });
+  const view = page.locator(".scene-viewport");
+  await page.goto(base);
+  await page.getByRole("link", { name: /UNBC · 3D campus map/ }).click();
+  try {
+    await expect(view).toHaveAttribute("data-layer", "outline", {
+      timeout: 30_000,
+    });
+    await expect
+      .poll(() => files, { timeout: 15_000 })
+      .toEqual(["campus", "1"]);
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect(view).toHaveAttribute("data-layer", "outline");
+  } finally {
+    resume();
+  }
+  await expect(view).toHaveAttribute("data-layer", "interior", {
+    timeout: 15_000,
+  });
+  await page.getByRole("button", { name: "Fit campus" }).click();
+  await expect(view).toHaveAttribute("data-layer", "outline");
+  await page.getByRole("button", { name: "Try 08-155 to 10-1060" }).click();
+  await page.getByRole("button", { name: "Get directions" }).click();
+  await expect(page.locator(".scene-result strong")).toHaveText("30.1 m", {
+    timeout: 20_000,
+  });
+  await expect(view).toHaveAttribute("data-layer", "interior");
+  expect(files).toEqual(["campus", "1"]);
+  await page.getByRole("button", { name: "Floor 2", exact: true }).click();
+  await expect(view).toHaveAttribute("data-status", "ready", {
+    timeout: 15_000,
+  });
+  expect(files).toEqual(["campus", "1", "2"]);
+});
