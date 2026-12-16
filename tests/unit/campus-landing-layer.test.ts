@@ -68,7 +68,12 @@ test("labels account for a whole path crossing the view, including offscreen end
   ]);
   assert.deepEqual(projectStrokes(parts, identity, 0, 400), []);
   assert.deepEqual(
-    projectStrokes(parts, Array.from({ length: 16 }).fill(0), 800, 600),
+    projectStrokes(
+      parts,
+      identity.map(() => 0),
+      800,
+      600,
+    ),
     [],
   );
   assert.deepEqual(parts, snapshot);
