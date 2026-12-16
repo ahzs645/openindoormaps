@@ -18,6 +18,7 @@ import {
   todayName,
   weeklyRows,
 } from "~/utils/opening-hours";
+import { localPoiImageUrl } from "~/utils/poi";
 import { Button } from "../ui/button";
 import ShareMenu from "./share-menu";
 
@@ -82,11 +83,7 @@ function safeHttpUrl(value: unknown): string | null {
 }
 
 function safeImageUrl(value: unknown): string | null {
-  if (typeof value === "string" && /^\/assets\/[\w./-]+$/.test(value)) {
-    if (value.split("/").includes("..")) return null;
-    return import.meta.env.BASE_URL + value.slice(1);
-  }
-  return safeHttpUrl(value);
+  return localPoiImageUrl(value) ?? safeHttpUrl(value);
 }
 
 const BUTTON_TARGETS = {

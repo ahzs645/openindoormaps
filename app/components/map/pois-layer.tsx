@@ -6,6 +6,7 @@ import type {
   Map as MapLibreMap,
 } from "maplibre-gl";
 import { useMap } from "~/components/map/map";
+import { localPoiImageUrl } from "~/utils/poi";
 import { mapReady } from "./map-ready";
 
 export const POIS_SOURCE_ID = "pois";
@@ -182,8 +183,8 @@ export function PoisLayer({
     const logos = new Map<string, string>();
     for (const feature of filteredData.features) {
       const icon = feature.properties?.map_icon;
-      const logo = feature.properties?.metadata?.logo;
-      if (icon && typeof logo === "string") logos.set(icon, logo);
+      const logo = localPoiImageUrl(feature.properties?.metadata?.logo);
+      if (icon && logo) logos.set(icon, logo);
     }
     void Promise.all(
       [...logos].map(async ([id, url]) => {

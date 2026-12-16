@@ -484,11 +484,18 @@ test("The shared campus picker, place card and lift directions follow actual flo
   await expect(view).toHaveAttribute("data-floor", "1");
 });
 
-test("Shared hospital place cards load local photos under the Pages base path", async ({
+test("Hospital map icons and shared place photos load under the Pages base path", async ({
   page,
 }) => {
   test.setTimeout(60_000);
+  const marker = page.waitForResponse((response) => {
+    const path = new URL(response.url()).pathname;
+    return (
+      path.startsWith(base + "assets/bc-hospital/") && path.endsWith(".png")
+    );
+  });
   await page.goto(base + "#/bc-hospital");
+  expect((await marker).ok()).toBe(true);
   await page.getByPlaceholder("Search the hospital...").fill("Gift Shop");
   await page
     .getByRole("button", { name: /^Gift Shop Retail Services/ })

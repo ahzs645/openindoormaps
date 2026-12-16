@@ -1,5 +1,13 @@
 import type { POI, POIMetadata } from "~/types/poi";
 
+/** Venue metadata stores local photos and marker logos relative to the site root. */
+export function localPoiImageUrl(value: unknown): string | null {
+  if (typeof value !== "string" || !/^\/assets\/[\w./-]+$/.test(value))
+    return null;
+  if (value.split("/").includes("..")) return null;
+  return import.meta.env.BASE_URL + value.slice(1);
+}
+
 /**
  * Flattens a POI GeoJSON feature (from `location.data.pois`) into the
  * {@link POI} shape used by search and the discovery panel.
