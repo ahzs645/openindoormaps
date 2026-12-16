@@ -120,7 +120,9 @@ test("a hidden column leaves a continuous facade but an actual door cuts it", ()
     const xs = edge.map(([x]) => x * 111_320),
       ys = edge.map(([, y]) => y * 111_320);
     assert.ok(
-      Math.min(...xs) > 0.2 || Math.max(...ys) < 4 || Math.min(...ys) > 6,
+      Math.min(...xs) > 0.2 ||
+        Math.max(...ys) <= 4 + 1e-8 ||
+        Math.min(...ys) >= 6 - 1e-8,
     );
   }
 });
@@ -296,11 +298,22 @@ test("a recessed room joins the facade once and preserves its doorway without cu
     properties: { levelId: 2 },
     geometry: { type: "Polygon", coordinates: [ring(-0.2, 4, 0.2, 6)] },
   };
-  const { exterior } = views(
+  const { exterior, panels } = views(
     walls,
     floor,
     { type: "FeatureCollection", features: [door, other] },
     rims,
+  );
+  assert.equal(panels.features.length, 1);
+  const panel = panels.features[0];
+  assert.equal(panel.properties?.levelId, 1);
+  assert.equal(panel.properties?.state, "closed");
+  assert.equal(panel.properties?.base, 1);
+  assert.equal(panel.properties?.height, 1 + 0.61);
+  const span = panel.geometry.coordinates[0][0].map(([, y]) => y * 111_320);
+  assert.ok(
+    Math.abs(Math.min(...span) - 4) < 1e-8 &&
+      Math.abs(Math.max(...span) - 6) < 1e-8,
   );
   const facade = exterior.features.find(
     (f) => f.properties?.levelId === 1 && !f.properties.roomRim,
@@ -312,6 +325,27 @@ test("a recessed room joins the facade once and preserves its doorway without cu
     const xs = edge.map(([x]) => x * 111_320),
       ys = edge.map(([, y]) => y * 111_320);
     assert.ok(Math.max(...xs) > 5.8);
-    assert.ok(Math.max(...ys) < 4 || Math.min(...ys) > 6);
+    assert.ok(Math.max(...ys) <= 4 + 1e-8 || Math.min(...ys) >= 6 - 1e-8);
   }
+});
+
+test("measured unmatched doors close visually, without a route or a perpendicular panel", () => {
+  const floor = collection(slab(0, 0, 10, 10));
+  const door: Feature<Polygon> = {
+    type: "Feature",
+    properties: { levelId: 1, state: "unmatched", id: "opening" },
+    geometry: { type: "Polygon", coordinates: [ring(0.05, 0.1, 0.23, 2.3)] },
+  };
+  const before = structuredClone(door);
+  const { panels } = views(collection(wall(0, 1, 1)), floor, {
+    type: "FeatureCollection",
+    features: [door],
+  });
+  assert.equal(panels.features.length, 1);
+  const { properties: p } = panels.features[0];
+  assert.equal(p?.sourceDoor, "opening");
+  assert.equal(p?.state, "unmatched");
+  assert.equal(p?.kind, "door-panel");
+  assert.equal(p?.key, undefined);
+  assert.deepEqual(door, before);
 });

@@ -25,6 +25,7 @@ const captionObstacles = [
   ".project-physical-plane-picker",
   ".campus-tools",
   ".project-view-switch",
+  ".project-theatre-mode",
   ".project-route-focus",
   // Only floating instructions cover the map. The side panel scrolls
   // beside or below it, and clips its own contents. A scrolled-out card's

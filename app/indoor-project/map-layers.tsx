@@ -156,6 +156,8 @@ export function PreparedProjectMapLayers({
   avoidLifts = false,
   heldPaths = false,
   roomThree: requestedRoomThree,
+  showTheatreSteps = true,
+  onTheatresAvailable,
   overviewLocked = false,
   nativeModel = false,
   relativeHeights: requestedHeights = false,
@@ -195,6 +197,8 @@ export function PreparedProjectMapLayers({
   avoidLifts?: boolean;
   heldPaths?: boolean;
   roomThree: boolean;
+  showTheatreSteps?: boolean;
+  onTheatresAvailable?: (available: boolean) => void;
   overviewLocked?: boolean;
   nativeModel?: boolean;
   relativeHeights?: boolean;
@@ -479,6 +483,12 @@ export function PreparedProjectMapLayers({
         : undefined,
     [data, lowerAreas],
   );
+  const hasTheatres =
+    blocksOnly && !circulationOnly && !!lecture?.covers.features.length;
+  useEffect(() => {
+    onTheatresAvailable?.(hasTheatres);
+    return () => onTheatresAvailable?.(false);
+  }, [hasTheatres, onTheatresAvailable]);
   const wallViews = useMemo(
     () =>
       nativeVisitor
@@ -497,11 +507,14 @@ export function PreparedProjectMapLayers({
       display.doorFootprints,
     ],
   );
-  const visibleWalls = wallViews
-    ? blocksOnly
-      ? wallViews.exterior
-      : wallViews.detailed
-    : exposedWalls;
+  const visibleWalls = useMemo(() => {
+    if (!wallViews) return exposedWalls;
+    if (!blocksOnly) return wallViews.detailed;
+    return collection([
+      ...wallViews.exterior.features,
+      ...wallViews.panels.features,
+    ]);
+  }, [blocksOnly, wallViews, exposedWalls]);
   const staticLayers = useMemo(() => {
     const {
       records,
@@ -702,15 +715,17 @@ export function PreparedProjectMapLayers({
       layers.roomBlocks,
     ],
   );
+  const theatreSurfaces =
+    blocksOnly && !showTheatreSteps ? lecture?.covers : lecture?.tiers;
   const visibleRoomSurfaces = useMemo(
     () =>
-      lecture?.tiers.features.length
+      theatreSurfaces?.features.length
         ? {
             ...stairCutRooms,
-            features: [...stairCutRooms.features, ...lecture.tiers.features],
+            features: [...stairCutRooms.features, ...theatreSurfaces.features],
           }
         : stairCutRooms,
-    [lecture, stairCutRooms],
+    [theatreSurfaces, stairCutRooms],
   );
   const roomPerimeters = useMemo(
     () => nativeSurfacePerimeters(data, stairCutRooms),

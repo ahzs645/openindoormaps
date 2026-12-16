@@ -96,7 +96,7 @@ async function review(scope) {
   );
   const blocks = closedRoomBlocks(floor.stairCutRooms, records);
   const lecture = viewer ? lectureRoomDetails(viewer, areas) : undefined;
-  const { detailed, exterior } = visitorWallViews(source, areas, {
+  const { detailed, exterior, panels } = visitorWallViews(source, areas, {
     rims: lecture?.rims,
     lines: nativeSurfacePerimeters(shell, areas),
     doors: doorFootprints,
@@ -120,6 +120,20 @@ async function review(scope) {
   );
   for (const { properties: p } of exterior.features)
     assert.equal(p.base, slabBases.get(p.levelId), scope.label);
+  const doorIds = new Set();
+  for (const { properties: p } of panels.features) {
+    assert.equal(p.base, slabBases.get(p.levelId), scope.label);
+    assert.ok(
+      doorFootprints.features.some(
+        ({ properties: d }) =>
+          d.id === p.sourceDoor &&
+          d.levelId === p.levelId &&
+          d.state === p.state,
+      ),
+      scope.label,
+    );
+    doorIds.add(p.sourceDoor);
+  }
   const tiers = {};
   if (lecture) {
     for (const { properties: p } of lecture.tiers.features) {
@@ -137,6 +151,16 @@ async function review(scope) {
       const number = records.find((r) => r.key === p.key)?.number ?? p.key;
       (tiers[number] ??= []).push(Number((p.height - room.base).toFixed(4)));
     }
+    assert.equal(
+      lecture.covers.features.length,
+      lecture.rims.features.length,
+      scope.label,
+    );
+    for (const { properties: p } of lecture.covers.features)
+      assert.ok(
+        p.displayOnly && p.height > p.base && drops.has(p.key),
+        scope.label,
+      );
     for (const { properties: p } of lecture.rims.features)
       assert.ok(
         exterior.features.some((f) => f.properties.roomRim === p.key),
@@ -156,6 +180,7 @@ async function review(scope) {
       0,
     ),
     roomBlocks: blocks.features.length,
+    doorsWithPanels: doorIds.size,
     dropsMetres: Object.fromEntries(
       [...drops].map(([key, d]) => [
         records.find((r) => r.key === key)?.number ?? key,

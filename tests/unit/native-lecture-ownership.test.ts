@@ -229,7 +229,13 @@ test("visitor tiers keep measured elevations, slab holes and one upper landing w
     ringFeet: rect(1, 2, 8, 1),
   });
   const before = structuredClone({ d, floor });
-  const { tiers, rims } = lectureRoomDetails(d, floor);
+  const { tiers, rims, covers } = lectureRoomDetails(d, floor);
+  assert.equal(covers.features.length, 1);
+  const cover = covers.features[0];
+  assert.equal(cover.geometry.coordinates[0].length, 2);
+  assert.equal(cover.properties?.displayOnly, true);
+  assert.equal(cover.properties?.base, 1.6096);
+  assert.equal(cover.properties?.height, 1.6096 + 0.6);
   assert.equal(tiers.features.length, 2);
   assert.equal(rims.features.length, 1);
   assert.equal(rims.features[0].properties?.levelId, 1);
@@ -284,8 +290,9 @@ test("missing recess, conflicting owner, invalid rise or missing tread support s
     const d = data(),
       floor = seatingCut();
     change(d, floor);
-    const { tiers, rims } = lectureRoomDetails(d, floor);
+    const { tiers, rims, covers } = lectureRoomDetails(d, floor);
     assert.equal(tiers.features.length, 0);
     assert.equal(rims.features.length, 0);
+    assert.equal(covers.features.length, 0);
   }
 });

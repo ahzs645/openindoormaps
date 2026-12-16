@@ -258,12 +258,13 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
     doors: FeatureCollection<Polygon>,
     rims?: FeatureCollection<MultiLineString>,
   ) {
-    // A door on another storey must not punch a gap in a wall above it.
-    // Zero means no door, one means unknown or overlapping door levels.
-    const openings = new Uint16Array(mask.length);
+    // The grid only finds candidates. Cut each supported run at the actual
+    // door span, not the padded search box. A door need not be routable.
+    type Door = (typeof doors.features)[number];
+    const openings = new Map<number, Door[]>();
+    const panels: Shapes = { type: "FeatureCollection", features: [] };
     for (const f of doors.features) {
       const pts = f.geometry.coordinates[0];
-      const doorLevel = levels.get(f.properties?.levelId) ?? 1;
       if (!pts?.length) continue;
       const xs = pts.map(x),
         ys = pts.map(y);
@@ -275,9 +276,11 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
         r <= Math.min(height - 1, Math.ceil(Math.max(...ys)) + 1);
         r++
       )
-        for (let i = r * width + left; i < r * width + right; i++)
-          openings[i] =
-            openings[i] && openings[i] !== doorLevel ? 1 : doorLevel;
+        for (let i = r * width + left; i < r * width + right; i++) {
+          const found = openings.get(i);
+          if (found) found.push(f);
+          else openings.set(i, [f]);
+        }
     }
     const features: Shapes["features"] = [];
     // Join a recessed room to an existing facade or shared return. Only
@@ -343,6 +346,7 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
             })
           )
             continue;
+          const candidates = new Set<Door>();
           let start = -1;
           for (let k = 0; k <= steps; k++) {
             const centre = point(((k + 0.5) * length) / steps, 0);
@@ -355,8 +359,6 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
               mask[Math.round(y(outside)) * width + Math.round(x(outside))];
             if (
               k < steps &&
-              openings[i] !== 1 &&
-              openings[i] !== level &&
               (rim
                 ? l === level ||
                   r === level ||
@@ -366,26 +368,111 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
                 : (l === 1 && r === level) || (r === 1 && l === level))
             ) {
               if (start < 0) start = k;
+              const nearby = openings.get(i);
+              if (nearby)
+                for (const door of nearby) {
+                  const doorLevel = door.properties?.levelId;
+                  if (doorLevel === undefined || doorLevel === p.levelId)
+                    candidates.add(door);
+                }
             } else if (start >= 0) {
-              const half = 0.095;
-              const from = (start * length) / steps - half,
-                to = (k * length) / steps + half;
+              const from = (start * length) / steps,
+                to = (k * length) / steps;
               if (rims?.features.length)
                 newRuns.push({
-                  a: point(from + half, 0),
-                  b: point(to - half, 0),
+                  a: point(from, 0),
+                  b: point(to, 0),
                   base: p.base,
                 });
-              const corner = point(from, -half);
-              coordinates.push([
-                [
-                  corner,
-                  point(to, -half),
-                  point(to, half),
-                  point(from, half),
-                  corner,
-                ],
-              ]);
+              const cuts = [...candidates]
+                .flatMap((door) => {
+                  const along: number[] = [],
+                    across: number[] = [];
+                  for (const q of door.geometry.coordinates[0]) {
+                    const wx = (q[0] - a[0]) * dx,
+                      wy = (q[1] - a[1]) * dy;
+                    along.push((wx * vx + wy * vy) / length);
+                    across.push((vx * wy - vy * wx) / length);
+                  }
+                  const left = Math.min(...along),
+                    right = Math.max(...along);
+                  const near = Math.min(...across),
+                    far = Math.max(...across);
+                  // The simplified room edge may follow the inside of a jamb.
+                  // Exclude perpendicular returns and unrelated nearby doors.
+                  if (
+                    near > 0.25 ||
+                    far < -0.25 ||
+                    right - left < far - near ||
+                    left >= to ||
+                    right <= from
+                  )
+                    return [];
+                  return [
+                    {
+                      door,
+                      left: Math.max(left, from),
+                      right: Math.min(right, to),
+                    },
+                  ];
+                })
+                .sort((a, b) => a.left - b.left);
+              const band = (lo: number, hi: number, half: number) => {
+                const corner = point(lo, -half);
+                return [
+                  [
+                    corner,
+                    point(hi, -half),
+                    point(hi, half),
+                    point(lo, half),
+                    corner,
+                  ],
+                ];
+              };
+              let cursor = from;
+              for (const { door, left, right } of cuts) {
+                if (right <= cursor) continue;
+                if (left > cursor)
+                  coordinates.push(
+                    band(
+                      cursor === from ? cursor - 0.095 : cursor,
+                      left,
+                      0.095,
+                    ),
+                  );
+                // Visual door leaf only. Never attach graph or picking IDs.
+                panels.features.push({
+                  type: "Feature",
+                  properties: {
+                    kind: "door-panel",
+                    // The precision wall material shares this per-feature
+                    // tint with glazing. Keep the plan renderer unchanged.
+                    nativeWindowColor:
+                      door.properties?.state === "closed"
+                        ? "#b76155"
+                        : "#83b9eb",
+                    levelId: p.levelId,
+                    base: p.base,
+                    height: p.base + EXPOSED_WALL_HEIGHT_METRES,
+                    state: door.properties?.state,
+                    sourceDoor: door.properties?.id,
+                  },
+                  geometry: {
+                    type: "MultiPolygon",
+                    coordinates: [band(Math.max(left, cursor), right, 0.075)],
+                  },
+                });
+                cursor = right;
+              }
+              if (cursor < to)
+                coordinates.push(
+                  band(
+                    cursor === from ? cursor - 0.095 : cursor,
+                    to + 0.095,
+                    0.095,
+                  ),
+                );
+              candidates.clear();
               start = -1;
             }
           }
@@ -405,7 +492,10 @@ function floorMask(floor: FeatureCollection<MultiPolygon | Polygon>) {
           },
         });
     }
-    return { type: "FeatureCollection" as const, features };
+    return {
+      exterior: { type: "FeatureCollection" as const, features },
+      panels,
+    };
   }
   return { sample, facade };
 }
@@ -425,7 +515,7 @@ export function visitorWallViews(
 ) {
   const empty: Shapes = { type: "FeatureCollection", features: [] };
   const grid = walls.features.length > 0 && floorMask(floor);
-  if (!grid) return { detailed: walls, exterior: empty };
+  if (!grid) return { detailed: walls, exterior: empty, panels: empty };
   const owners = new Map<
     string,
     { feature: Shapes["features"][number]; support: number }
@@ -461,6 +551,6 @@ export function visitorWallViews(
       : walls;
   return {
     detailed,
-    exterior: grid.facade(outline.lines, outline.doors, outline.rims),
+    ...grid.facade(outline.lines, outline.doors, outline.rims),
   };
 }

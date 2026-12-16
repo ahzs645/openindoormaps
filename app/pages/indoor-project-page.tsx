@@ -412,6 +412,8 @@ export default function IndoorProjectPage() {
         : "3d",
     ),
     [modelStatus, setModelStatus] = useState(""),
+    [theatresAvailable, setTheatresAvailable] = useState(false),
+    [showTheatreSteps, setShowTheatreSteps] = useState(true),
     [fullSourceContext, setFullSourceContext] = useState(false),
     [showSourcePatches, setShowSourcePatches] = useState(true),
     [search, setSearch] = useState(""),
@@ -3341,6 +3343,26 @@ export default function IndoorProjectPage() {
                     </button>
                   )}
               </div>
+              {theatresAvailable &&
+                view === "3d" &&
+                !review &&
+                !nativeAreas && (
+                  <label className="project-theatre-mode">
+                    Theatres
+                    <select
+                      aria-label="Theatre display"
+                      value={showTheatreSteps ? "steps" : "solid"}
+                      onChange={(event) =>
+                        setShowTheatreSteps(
+                          event.currentTarget.value === "steps",
+                        )
+                      }
+                    >
+                      <option value="steps">Steps</option>
+                      <option value="solid">Solid rooms</option>
+                    </select>
+                  </label>
+                )}
               {nativeAreas ? (
                 <span className="native-area-map-level">
                   Native level #{nativeAreaLevel}
@@ -3459,6 +3481,8 @@ export default function IndoorProjectPage() {
                   avoidLifts={campus.filters.avoidLifts === true}
                   heldPaths={!centralProfile && heldPaths}
                   roomThree={view === "3d" || view === "relative"}
+                  showTheatreSteps={showTheatreSteps}
+                  onTheatresAvailable={setTheatresAvailable}
                   overviewLocked={keepBuildingOverview && !review}
                   nativeModel={view === "native"}
                   relativeHeights={view === "relative"}

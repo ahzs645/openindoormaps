@@ -1,4 +1,4 @@
-import pc from "polygon-clipping";
+import pc, { type MultiPolygon as ClipParts } from "polygon-clipping";
 import type {
   FeatureCollection,
   MultiLineString,
@@ -11,6 +11,7 @@ import {
   nativeLectureFloorOwner,
   nativeLectureFloorOwners,
 } from "./native-lecture-ownership";
+import { ROOM_BLOCK_HEIGHT_METRES } from "./display-geometry";
 import { geographicPoint } from "./routing";
 
 // Draw measured treads only for a uniquely owned, already visible recess.
@@ -27,7 +28,11 @@ export function lectureRoomDetails(
     type: "FeatureCollection",
     features: [],
   };
-  const result = { tiers, rims };
+  const covers: FeatureCollection<MultiPolygon> = {
+    type: "FeatureCollection",
+    features: [],
+  };
+  const result = { tiers, rims, covers };
   if (!data.stairDisplay?.sourceFlights?.length) return result;
   const recessed = new Map(
     areas.features.flatMap(({ properties: p }) =>
@@ -101,6 +106,32 @@ export function lectureRoomDetails(
       emitted.add(key);
       // The upper landing extends past the seating cut. Follow the room's
       // entrance footprint, never a line across the top of the stairs.
+      // The optional schematic cover follows the post-cut seating footprint.
+      // Keep its holes, never fill the upper landing or register a closed room.
+      const footprint = p.nativeBoundaryPartsFeet as ClipParts;
+      covers.features.push({
+        type: "Feature",
+        properties: {
+          key,
+          base: p.recessTop,
+          height: p.recessTop + ROOM_BLOCK_HEIGHT_METRES,
+          color: "#ffce7c",
+          displayOnly: true,
+        },
+        geometry: {
+          type: "MultiPolygon",
+          coordinates: footprint.map((part) =>
+            part.map((path) => {
+              const points = path.map(project);
+              const first = points[0],
+                last = points.at(-1)!;
+              if (first[0] !== last[0] || first[1] !== last[1])
+                points.push(first);
+              return points;
+            }),
+          ),
+        },
+      });
       const ring = room.ringsFeet[0];
       rims.features.push({
         type: "Feature",

@@ -2359,3 +2359,42 @@
 .project-path-legend .project-path-transition {
   border-top: 3px solid #7054a1;
 }
+
+.project-map-toolbar label.project-theatre-mode {
+  position: absolute;
+  left: 390px;
+  bottom: 64px;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 5px 6px 5px 13px;
+  background: white;
+  border-radius: 14px;
+  box-shadow: 0 2px 12px #0002;
+  font-size: 12px;
+  font-weight: 600;
+  color: #293e42;
+}
+.project-map-toolbar .project-theatre-mode select {
+  width: auto;
+  margin: 0;
+  padding: 7px;
+  font: inherit;
+  border: 0;
+  border-radius: 9px;
+  color: #754507;
+  background: #fff1d6;
+  cursor: pointer;
+}
+@media (max-width: 767px) {
+  .project-map-toolbar label.project-theatre-mode {
+    top: 114px;
+    bottom: auto;
+    left: auto;
+    right: 0;
+    font-size: 11px;
+    padding: 4px 5px 4px 10px;
+  }
+}
