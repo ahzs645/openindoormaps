@@ -18,7 +18,11 @@ function suggestionDetail(suggestion: POI, floorNames?: FloorNames) {
       ? null
       : (suggestion.metadata?.floor_name ??
         formatFloorName(suggestion.floor, floorNames));
-  return [category, suggestion.metadata?.building_name, floor]
+  return [
+    suggestion.metadata?.search_label ?? category,
+    suggestion.metadata?.building_name,
+    floor,
+  ]
     .filter(Boolean)
     .join(" · ");
 }

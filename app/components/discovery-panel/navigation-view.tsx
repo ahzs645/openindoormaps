@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { LngLatBounds } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
-import { useMap } from "~/components/map/map";
+
 import IndoorDirections from "~/indoor-directions/directions/main";
 import type { RouteInstruction } from "~/indoor-directions/types";
 import { cn } from "~/lib/utils";
@@ -102,7 +102,33 @@ export interface RouteState {
   accessible: boolean;
 }
 
+/** Engines with a checked graph and their own camera supply the route,
+ * while the inputs, summary, share menu and step UI stay common. */
+export interface VenueRouting {
+  portalHost: HTMLElement | null;
+  profiles: readonly { value: string; label: string }[];
+  profile: string;
+  onProfile: (value: string) => void;
+  calculate: (
+    from: POI,
+    to: POI,
+    profile: string,
+    signal: AbortSignal,
+  ) => Promise<{
+    instructions: RouteInstruction[];
+    metres: number;
+    warnings: string[];
+  }>;
+  clear: () => void;
+  focusStep: (step: number | null) => void;
+  shareUrl: string;
+  example?: { from: POI; to: POI };
+  onEdit?: () => void;
+  onDraft?: (from: POI | null, to: POI | null) => void;
+}
 interface NavigationViewProps {
+  map?: import("maplibre-gl").Map | null;
+  venue?: VenueRouting;
   onPresentationChange?: (active: boolean) => void;
   floorStacks?: import("~/types/location").VenueFloorStack[];
   hospitalStyle?: boolean;
@@ -119,6 +145,8 @@ interface NavigationViewProps {
 }
 
 export default function NavigationView({
+  map = null,
+  venue,
   handleBackClick,
   onPresentationChange,
   hospitalStyle = false,
@@ -144,6 +172,10 @@ export default function NavigationView({
     text: selectedPOI?.name ?? "",
     poi: selectedPOI,
   });
+  const onDraft = venue?.onDraft;
+  useEffect(() => {
+    onDraft?.(departure.poi, destination.poi);
+  }, [onDraft, departure.poi, destination.poi]);
   const didAutoRouteRef = useRef(false);
   const previewRunRef = useRef(0);
   const [suggestions, setSuggestions] = useState<POI[]>([]);
@@ -158,7 +190,7 @@ export default function NavigationView({
   const setCurrentBuildingId = useFloorStore(
     (state) => state.setCurrentBuildingId,
   );
-  const { map } = useMap();
+
   const currentFloor = useFloorStore((state) => state.currentFloor);
   const currentBuildingId = useFloorStore((state) => state.currentBuildingId);
 
@@ -166,6 +198,33 @@ export default function NavigationView({
     onPresentationChange?.(hospitalStyle && started);
   }, [onPresentationChange, hospitalStyle, started]);
   useEffect(() => () => onPresentationChange?.(false), [onPresentationChange]);
+
+  const request = useRef<AbortController>();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{
+    metres: number;
+    warnings: string[];
+  } | null>(null);
+  useEffect(
+    () => () => {
+      request.current?.abort();
+      didAutoRouteRef.current = false;
+    },
+    [],
+  );
+  function resetVenue() {
+    if (!venue) return;
+    request.current?.abort();
+    setBusy(false);
+    setResult(null);
+    setInstructions([]);
+    setRouteError(null);
+    setRoutedPOIs(null);
+    setActiveStep(null);
+    setStarted(false);
+    setIsPreviewing(false);
+    venue.clear();
+  }
 
   const activeQuery =
     activeInput === "departure" ? departure.text : destination.text;
@@ -179,14 +238,15 @@ export default function NavigationView({
     }
   }, [activeInput, activeQuery, indoorGeocoder]);
 
+  const hasVenue = !!venue;
   useEffect(() => {
     if (didAutoRouteRef.current) return;
-    if (!indoorDirections) return;
+    if (!indoorDirections && !venue) return;
     if (!departure.text || !destination.text) return;
     didAutoRouteRef.current = true;
     handleRouting(departure, destination);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [indoorDirections]);
+  }, [indoorDirections, hasVenue]);
 
   function resolveEndpoint(endpoint: Endpoint): POI | null {
     if (endpoint.poi && endpoint.poi.name === endpoint.text)
@@ -215,8 +275,14 @@ export default function NavigationView({
     departureValue: Endpoint,
     destinationValue: Endpoint,
     accessibleOnly: boolean = isAccessibleRoute,
+    profile = venue?.profile,
   ) {
-    if (!departureValue.text || !destinationValue.text || !indoorDirections) {
+    resetVenue();
+    if (
+      !departureValue.text ||
+      !destinationValue.text ||
+      (!indoorDirections && !venue)
+    ) {
       return;
     }
     previewRunRef.current += 1;
@@ -232,10 +298,51 @@ export default function NavigationView({
         : departureValue.text;
       setRouteError(`Couldn't find "${missing}".`);
       setInstructions([]);
-      indoorDirections.clear();
+      indoorDirections?.clear();
       return;
     }
 
+    if (venue) {
+      if (departurePOI.id === destinationPOI.id) {
+        setRouteError("Choose two different places.");
+        return;
+      }
+      setDeparture({ text: departurePOI.name, poi: departurePOI });
+      setDestination({ text: destinationPOI.name, poi: destinationPOI });
+      setActiveInput(null);
+      const task = new AbortController();
+      request.current = task;
+      setBusy(true);
+      void venue
+        .calculate(
+          departurePOI,
+          destinationPOI,
+          profile ?? venue.profile,
+          task.signal,
+        )
+        .then((answer) => {
+          if (task.signal.aborted) return;
+          setBusy(false);
+          setResult(answer);
+          setInstructions(answer.instructions);
+          setRoutedPOIs({
+            from: departurePOI,
+            to: destinationPOI,
+            accessible: false,
+          });
+        })
+        .catch((error: unknown) => {
+          if (task.signal.aborted) return;
+          setBusy(false);
+          setRouteError(
+            error instanceof Error
+              ? error.message
+              : "Directions could not load.",
+          );
+        });
+      return;
+    }
+    if (!indoorDirections) return;
     try {
       indoorDirections.setLevelNames(floorNames);
       indoorDirections.setPathfindingOptions({ accessibleOnly });
@@ -300,7 +407,29 @@ export default function NavigationView({
 
   useEffect(() => () => indoorDirections?.cancelPreview(), [indoorDirections]);
 
+  // The same step controls also drive map engines without a native
+  // animation timeline. Manual step selection cancels auto-advance.
+  const follow = venue?.focusStep;
+  useEffect(() => {
+    if (!follow || !started || !isPreviewing) return;
+    const timer = setTimeout(() => {
+      const next = (activeStep ?? 0) + 1;
+      if (next >= instructions.length) {
+        setIsPreviewing(false);
+        return;
+      }
+      setActiveStep(next);
+      follow(next);
+    }, 3200);
+    return () => clearTimeout(timer);
+  }, [follow, started, isPreviewing, activeStep, instructions.length]);
+
   async function togglePreview() {
+    if (venue) {
+      if (!isPreviewing && activeStep === instructions.length - 1) focusStep(0);
+      setIsPreviewing(!isPreviewing);
+      return;
+    }
     if (!indoorDirections) return;
     const previewRun = ++previewRunRef.current;
     if (isPreviewing) {
@@ -352,6 +481,10 @@ export default function NavigationView({
       setIsPreviewing(false);
     }
     setActiveStep(index);
+    if (venue) {
+      venue.focusStep(index);
+      return;
+    }
     syncStepBuilding(index);
     // Hospital preview follows the reference onto the floor reached by a ride.
     // Other venues retain their boarding-floor connector preview.
@@ -420,13 +553,14 @@ export default function NavigationView({
   const summary =
     instructions.length > 0 ? summarizeRoute(instructions, routeTiming) : null;
   const shareUrl =
-    routedPOIs && globalThis.location !== undefined
+    venue?.shareUrl ??
+    (routedPOIs && globalThis.location !== undefined
       ? buildDeepLinkUrl({
           from: routedPOIs.from?.id,
           to: routedPOIs.to?.id,
           accessible: routedPOIs.accessible,
         })
-      : null;
+      : null);
 
   if (hospitalStyle && started && summary && instructions.length > 0) {
     const building = floorStacks?.find(
@@ -434,6 +568,7 @@ export default function NavigationView({
     );
     return (
       <HospitalRoutePreview
+        portalHost={venue?.portalHost ?? map?.getContainer()}
         instructions={instructions}
         activeStep={activeStep ?? 0}
         summary={summary}
@@ -453,6 +588,7 @@ export default function NavigationView({
           previewRunRef.current += 1;
           indoorDirections?.cancelPreview();
           indoorDirections?.clearInstructionFocus();
+          venue?.focusStep(null);
           setIsPreviewing(false);
           setStarted(false);
         }}
@@ -467,21 +603,42 @@ export default function NavigationView({
           <ArrowLeft size={20} className="mr-2" />
           {hospitalStyle ? "Directions" : "Back"}
         </Button>
-        <Toggle
-          variant="outline"
-          pressed={isAccessibleRoute}
-          size={hospitalStyle ? "sm" : "icon"}
-          aria-label="Accessible route"
-          title="Accessible route (avoid stairs and escalators)"
-          onClick={() => {
-            const nextValue = !isAccessibleRoute;
-            setIsAccessibleRoute(nextValue);
-            handleRouting(departure, destination, nextValue);
-          }}
-        >
-          <Accessibility size={18} />
-          {hospitalStyle && <span className="ml-2 text-xs">Use elevators</span>}
-        </Toggle>
+        {venue ? (
+          <select
+            className="max-w-[55%] rounded-lg border border-slate-200 bg-white p-2 text-sm text-slate-700"
+            aria-label="Route profile"
+            value={venue.profile}
+            onChange={(e) => {
+              const value = e.target.value;
+              venue.onProfile(value);
+              handleRouting(departure, destination, false, value);
+            }}
+          >
+            {venue.profiles.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <Toggle
+            variant="outline"
+            pressed={isAccessibleRoute}
+            size={hospitalStyle ? "sm" : "icon"}
+            aria-label="Accessible route"
+            title="Accessible route (avoid stairs and escalators)"
+            onClick={() => {
+              const nextValue = !isAccessibleRoute;
+              setIsAccessibleRoute(nextValue);
+              handleRouting(departure, destination, nextValue);
+            }}
+          >
+            <Accessibility size={18} />
+            {hospitalStyle && (
+              <span className="ml-2 text-xs">Use elevators</span>
+            )}
+          </Toggle>
+        )}
       </div>
       <div className="flex space-x-2">
         <div className="w-full space-y-4">
@@ -504,10 +661,20 @@ export default function NavigationView({
                 type="text"
                 placeholder="Choose starting point"
                 value={departure.text}
-                onChange={(e) =>
-                  setDeparture({ text: e.target.value, poi: departure.poi })
-                }
-                onFocus={() => setActiveInput("departure")}
+                onChange={(e) => {
+                  resetVenue();
+                  setDeparture({ text: e.target.value, poi: null });
+                }}
+                onKeyDown={(e) => {
+                  if (venue && e.key === "Enter") {
+                    e.currentTarget.blur();
+                    handleRouting(departure, destination);
+                  }
+                }}
+                onFocus={() => {
+                  setActiveInput("departure");
+                  venue?.onEdit?.();
+                }}
                 onBlur={() => setActiveInput(null)}
               />
               {hospitalStyle && departure.poi && (
@@ -532,10 +699,20 @@ export default function NavigationView({
                 type="text"
                 placeholder="Choose destination"
                 value={destination.text}
-                onChange={(e) =>
-                  setDestination({ text: e.target.value, poi: destination.poi })
-                }
-                onFocus={() => setActiveInput("destination")}
+                onChange={(e) => {
+                  resetVenue();
+                  setDestination({ text: e.target.value, poi: null });
+                }}
+                onKeyDown={(e) => {
+                  if (venue && e.key === "Enter") {
+                    e.currentTarget.blur();
+                    handleRouting(departure, destination);
+                  }
+                }}
+                onFocus={() => {
+                  setActiveInput("destination");
+                  venue?.onEdit?.();
+                }}
                 onBlur={() => setActiveInput(null)}
               />
               {hospitalStyle && destination.poi && (
@@ -571,6 +748,33 @@ export default function NavigationView({
         </>
       )}
 
+      {venue && !summary && (
+        <div className="mt-4 space-y-2">
+          <Button
+            className="w-full rounded-full"
+            variant="primary"
+            disabled={busy || !departure.text || !destination.text}
+            onClick={() => handleRouting(departure, destination)}
+          >
+            {busy ? "Finding route…" : "Get directions"}
+          </Button>
+          {venue.example && (
+            <Button
+              className="w-full text-sm"
+              variant="ghost"
+              onClick={() => {
+                const example = venue.example!;
+                resetVenue();
+                setActiveInput(null);
+                setDeparture({ poi: example.from, text: example.from.name });
+                setDestination({ poi: example.to, text: example.to.name });
+              }}
+            >
+              Try {venue.example.from.name} to {venue.example.to.name}
+            </Button>
+          )}
+        </div>
+      )}
       {!activeInput && routeError && (
         <p
           role="alert"
@@ -589,7 +793,11 @@ export default function NavigationView({
                 <p className="text-lg font-semibold leading-tight">
                   {formatDuration(summary.durationSeconds)}{" "}
                   <span className="text-sm font-normal text-muted-foreground">
-                    ({formatDistance(summary.distanceMeters)})
+                    (
+                    {result
+                      ? result.metres.toFixed(1) + " m"
+                      : formatDistance(summary.distanceMeters)}
+                    )
                   </span>
                 </p>
                 <p className="text-xs text-muted-foreground">
@@ -606,6 +814,11 @@ export default function NavigationView({
                 />
               )}
             </div>
+            {result?.warnings.map((text) => (
+              <p key={text} className="text-sm text-amber-900">
+                {text}
+              </p>
+            ))}
             {hospitalStyle && !started && (
               <Button
                 variant="primary"

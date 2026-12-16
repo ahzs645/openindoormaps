@@ -142,6 +142,34 @@ function requestCentral(
   });
 }
 
+export function requestCampusPath(
+  from: string,
+  to: string,
+  mode: CampusProfile,
+  excluded: readonly number[],
+  signal: AbortSignal,
+  filters: CampusFilters,
+  disabled: Iterable<string> = [],
+) {
+  const closed = new Set([
+    ...excluded.map(String),
+    ...closedCampusLinks(filters),
+    ...disabled,
+  ]);
+  return requestCentral(
+    {
+      from,
+      to,
+      mode,
+      closed: [...closed],
+      avoidSills: filters.avoidSills === true,
+      ...(filters.measured === true && mode === "walk"
+        ? { measured: true }
+        : {}),
+    },
+    signal,
+  );
+}
 export async function routeCentral(
   data: IndoorDataset,
   from: string,
@@ -153,10 +181,7 @@ export async function routeCentral(
 ): Promise<CentralResult> {
   if (!centralAvailable(data))
     return failure("The current project needs its own route network.");
-  const closed = new Set([
-    ...excluded.map(String),
-    ...closedCampusLinks(filters),
-  ]);
+  const closed = new Set<string>();
   if (data.records.length > 0) {
     for (const key of [from, to]) {
       const p = data.records.find((q) => q.key === key);
@@ -171,18 +196,14 @@ export async function routeCentral(
         if (e.connectorId) closed.add(e.connectorId);
       }
   }
-  const reply = await requestCentral(
-    {
-      from,
-      to,
-      mode,
-      closed: [...closed],
-      avoidSills: filters.avoidSills === true,
-      ...(filters.measured === true && mode === "walk"
-        ? { measured: true }
-        : {}),
-    },
+  const reply = await requestCampusPath(
+    from,
+    to,
+    mode,
+    excluded,
     signal,
+    filters,
+    closed,
   );
   const note = campusFilterNote(mode, filters);
   if ("error" in reply)

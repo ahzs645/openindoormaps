@@ -21,7 +21,7 @@ import { createPortal } from "react-dom";
 import type { RouteInstruction } from "~/indoor-directions/types";
 import type { RouteSummary, RouteTiming } from "~/utils/route-summary";
 import { summarizeRoute } from "~/utils/route-summary";
-import { useMap } from "../map/map";
+
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -100,6 +100,7 @@ function stepTime(instruction: RouteInstruction, timing?: RouteTiming) {
 }
 
 interface PreviewProps {
+  portalHost?: HTMLElement | null;
   instructions: RouteInstruction[];
   activeStep: number;
   summary: RouteSummary;
@@ -242,6 +243,7 @@ function RouteProgress({
 }
 
 export default function HospitalRoutePreview({
+  portalHost,
   alternateRoute,
   instructions,
   activeStep,
@@ -256,7 +258,7 @@ export default function HospitalRoutePreview({
   onStep,
   onPreview,
 }: PreviewProps) {
-  const { map } = useMap();
+  const container = portalHost;
   const stepList = useRef<HTMLOListElement>(null);
   useEffect(() => {
     const list = stepList.current;
@@ -391,7 +393,7 @@ export default function HospitalRoutePreview({
         </ol>
         <footer className="shrink-0 pb-4 pt-6">{controls}</footer>
       </section>
-      {map &&
+      {container &&
         createPortal(
           <div
             data-testid="hospital-mobile-preview"
@@ -456,7 +458,7 @@ export default function HospitalRoutePreview({
               </section>
             </div>
           </div>,
-          map.getContainer(),
+          container,
         )}
     </>
   );

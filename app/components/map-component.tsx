@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import config from "~/config";
 import useFloorStore from "~/stores/floor-store";
 import DiscoveryPanel from "./discovery-panel/discovery-panel";
-import { BuildingFloorSelector } from "./map/building-floor-selector";
+import { MapBuildingFloorSelector } from "./map/building-floor-selector";
 import { FloorSelector } from "./floor-selector";
 import { FloorUpDownControl } from "./floor-up-down-control";
 import { IndoorMapGeoJSON } from "~/types/geojson";
@@ -150,7 +150,7 @@ export default function MapComponent({ location }: MapComponentProps) {
             }
           >
             {location.data.floorStacks ? (
-              <BuildingFloorSelector stacks={location.data.floorStacks} />
+              <MapBuildingFloorSelector stacks={location.data.floorStacks} />
             ) : (
               <>
                 <FloorSelector

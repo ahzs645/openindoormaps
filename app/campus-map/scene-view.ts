@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { MapControls } from "three/examples/jsm/controls/MapControls.js";
 import type { CampusFloor } from "../indoor-project/campus-link";
 import type { CentralPath } from "./solve";
-import { type SceneData, floorJourney } from "./scene-data";
+import { type SceneData, floorJourney, routePoint } from "./scene-data";
+import type { ProjectStep } from "../indoor-project/navigation-steps";
 import info from "./scene/scene.json";
 import manifest from "./manifest.json";
 
@@ -66,6 +67,7 @@ export function createCampusView(
   initial: CampusFloor,
   notify: (state: State) => void,
   select: (room: string) => void,
+  onBuilding: (id: string) => void,
 ) {
   if (info.graph !== manifest.graph) throw new Error("Campus graph changed");
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -97,6 +99,15 @@ export function createCampusView(
     shown = false;
   let route: CentralPath | undefined,
     journey: ReturnType<typeof floorJourney> | undefined;
+  let selected: { number: string; anchor: Point } | undefined;
+  let step: ProjectStep | undefined;
+  let building: string | undefined;
+  function anchor() {
+    const label = active?.labels.find(([n]) => n === selected?.number);
+    return label
+      ? ([label[1] / 1000, label[2] / 1000, label[3] / 1000] as Point)
+      : selected?.anchor;
+  }
   const cache = new Map<CampusFloor, Drawing>();
   let hits: { x: number; y: number; text: string; point: Point }[] = [];
   const project = (p: Point) => {
@@ -198,7 +209,10 @@ export function createCampusView(
         // At phone scale two neighbouring buildings can project onto the
         // same row. Move a callout by at most one row and keep its real
         // anchor for zoom. Place numbers keep their floor anchors.
-        const left = shown ? a : Math.max(46, Math.min(w - 46, a));
+        const nearTools = w < 768 && b > h - 438 && b < h - 176;
+        const left = shown
+          ? a
+          : Math.max(46, Math.min(w - (nearTools ? 107 : 46), a));
         const besideLift =
           shown &&
           liftPositions.some(
@@ -222,7 +236,7 @@ export function createCampusView(
             ),
         );
         if (row === undefined) continue;
-        if (row !== b) {
+        if (row !== b || left !== a) {
           ctx.beginPath();
           ctx.moveTo(a, b);
           ctx.lineTo(left, row);
@@ -255,6 +269,15 @@ export function createCampusView(
         if (row !== undefined) drawText(note.text, a, row, false);
       }
     }
+    if (shown && selected) {
+      const [x, y] = project(anchor()!);
+      ctx.strokeStyle = "#00629d";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(x - 35, y - 13, 70, 26, 8);
+      ctx.stroke();
+      drawText(selected.number, x, y, true);
+    }
     if (journey && shown) {
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
@@ -271,6 +294,21 @@ export function createCampusView(
       ctx.lineWidth = 3.5;
       ctx.strokeStyle = "#073bb9";
       ctx.stroke();
+      if (step?.pointsFeet.length) {
+        ctx.beginPath();
+        for (const point of step.pointsFeet) {
+          const [x, y] = project(routePoint(point, level));
+          ctx.lineTo(x, y);
+        }
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = "#0088eb";
+        ctx.stroke();
+        const [x, y] = project(routePoint(step.pointsFeet[0], level));
+        ctx.beginPath();
+        ctx.arc(x, y, 15, 0, Math.PI * 2);
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
       for (const stop of journey.stops) {
         const [x, y] = project(stop.point);
         if (stop.label.length > 1) {
@@ -312,7 +350,9 @@ export function createCampusView(
     const bounds = shell.object.geometry.boundingBox!;
     bounds.getCenter(mid);
     // Present the long campus axis across a desktop and down a phone.
-    const landscape = w > h * 1.1;
+    const width = w >= 768 ? w - 374 : w;
+    const height = w >= 768 ? h : h - 246;
+    const landscape = width > height * 1.1;
     const angle = landscape ? -1.19 : -0.16;
     camera.position
       .copy(mid)
@@ -333,7 +373,7 @@ export function createCampusView(
           .applyMatrix4(camera.matrixWorldInverse),
       );
     const span = screen.getSize(new THREE.Vector3());
-    fitScale = Math.min((w - 68) / span.x, (h - 70) / span.y) * 0.91;
+    fitScale = Math.min((width - 68) / span.x, (height - 70) / span.y) * 0.91;
     fitScale = Math.max(0.15, fitScale);
     controls.minZoom = fitScale * 0.75;
     controls.maxZoom = Math.max(42, fitScale * 24);
@@ -354,6 +394,9 @@ export function createCampusView(
     camera.right = w / 2;
     camera.top = h / 2;
     camera.bottom = -h / 2;
+    // Frame the drawing in the area beside the discovery card or above
+    // the collapsed sheet. Projected labels and ray picks share this offset.
+    camera.setViewOffset(w, h, w >= 768 ? -178 : 0, w >= 768 ? 0 : 70, w, h);
     camera.updateProjectionMatrix();
     if (
       old &&
@@ -367,7 +410,7 @@ export function createCampusView(
   }
   function focusJourney() {
     journey = route ? floorJourney(route, level) : undefined;
-    if (!journey) {
+    if (!shell || !journey) {
       change();
       return;
     }
@@ -385,6 +428,35 @@ export function createCampusView(
       box.getCenter(new THREE.Vector3()),
       Math.max(fitScale * 1.65, (Math.min(w, h) * 0.72) / Math.max(24, span)),
     );
+  }
+  function focusSelection() {
+    if (!shell) return;
+    if (selected) {
+      focus(
+        new THREE.Vector3(...anchor()!),
+        Math.max(fitScale * 3, Math.min(w, h) / 25, 16),
+      );
+    } else if (building) {
+      const label = shell.labels.find(([id]) => id === building);
+      if (label)
+        focus(
+          new THREE.Vector3(label[1] / 1000, 2, label[3] / 1000),
+          Math.max(fitScale * 2.2, Math.min(w, h) / 75),
+        );
+    } else if (step?.pointsFeet.length) {
+      const points = step.pointsFeet.map(
+        (p) => new THREE.Vector3(...routePoint(p, level)),
+      );
+      const box = new THREE.Box3().setFromPoints(points);
+      focus(
+        box.getCenter(new THREE.Vector3()),
+        Math.max(
+          fitScale * 1.75,
+          (Math.min(w, h) * 0.65) /
+            Math.max(18, box.getSize(new THREE.Vector3()).length()),
+        ),
+      );
+    }
   }
   function showDrawing(d: Drawing) {
     active = d;
@@ -407,6 +479,8 @@ export function createCampusView(
         );
       }
     }
+    if (route) focusJourney();
+    focusSelection();
     reveal = false;
     // Warm vertex/index buffers without ever showing both layers on screen.
     const target = new THREE.WebGLRenderTarget(1, 1);
@@ -474,6 +548,9 @@ export function createCampusView(
     });
   }
   function setFloor(id: CampusFloor) {
+    selected = undefined;
+    building = undefined;
+    step = undefined;
     level = id;
     lifts = liftButtons(level);
     reveal = true;
@@ -514,6 +591,7 @@ export function createCampusView(
       ? new THREE.Vector3(...hit.point)
       : shell && ray.intersectObject(shell.object)[0]?.point;
     if (point) {
+      if (hit) onBuilding(hit.text);
       reveal = false;
       point.y = 2;
       focus(point, Math.max(fitScale * 2.2, Math.min(w, h) / 75));
@@ -543,6 +621,10 @@ export function createCampusView(
     setPlan(value: boolean) {
       if (plan === value) return;
       plan = value;
+      canvas.setAttribute(
+        "aria-label",
+        plan ? "Simple 2D campus map" : "3D campus map",
+      );
       controls.enableRotate = !plan;
       // OrbitControls uses a small polar epsilon to avoid its pole singularity.
       controls.minPolarAngle = plan ? 1e-6 : 0.08;
@@ -561,7 +643,26 @@ export function createCampusView(
       controls.update();
       change();
     },
+    focusPlace(number: string, coordinates: number[]) {
+      building = undefined;
+      selected = { number, anchor: [coordinates[0], 1, coordinates[1]] };
+      focusSelection();
+    },
+
+    focusBuilding(id: string) {
+      selected = undefined;
+      building = id;
+      focusSelection();
+    },
+    focusStep(value?: ProjectStep) {
+      step = value;
+      if (value) focusSelection();
+      else focusJourney();
+    },
     fit() {
+      building = undefined;
+      step = undefined;
+      selected = undefined;
       reveal = false;
       fit();
     },
@@ -589,6 +690,9 @@ export function createCampusView(
       change();
     },
     setRoute(value: CentralPath | undefined) {
+      selected = undefined;
+      building = undefined;
+      step = undefined;
       route = value;
       focusJourney();
     },

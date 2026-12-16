@@ -22,6 +22,7 @@ interface MapSectionLayoutProps {
   onToggleDesktopSidebar: () => void;
   showDesktopSidebar: boolean;
   sidebar: ReactNode;
+  sheetRequest?: { state: MobileSheetState };
 }
 
 const SPRING = "transform 0.35s cubic-bezier(0.32, 0.72, 0, 1)";
@@ -95,6 +96,7 @@ export function MapSectionLayout({
   onToggleDesktopSidebar,
   showDesktopSidebar,
   sidebar,
+  sheetRequest,
 }: MapSectionLayoutProps) {
   const isOverlayPanel = desktopPanelPlacement === "overlay";
   const [mobileSheetState, setMobileSheetState] =
@@ -166,6 +168,10 @@ export function MapSectionLayout({
       scrimRef.current.style.pointerEvents = "none";
     }
   }, []);
+
+  useEffect(() => {
+    if (sheetRequest && globalThis.innerWidth < 768) snapTo(sheetRequest.state);
+  }, [sheetRequest, snapTo]);
 
   useEffect(() => {
     const handleResize = () => {

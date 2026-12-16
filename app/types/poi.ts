@@ -31,6 +31,7 @@ export type WeeklyHours = Partial<Record<string, [string, string][]>>;
 export interface POIMetadata {
   category?: string;
   description?: string;
+  search_label?: string;
   logo?: string;
   images?: string[];
   tags?: string[];

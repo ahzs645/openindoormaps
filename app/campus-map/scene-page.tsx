@@ -1,400 +1,395 @@
-import { useEffect, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { Link, useHref, useLocation } from "react-router-dom";
 import {
   ArrowLeft,
-  ArrowRightLeft,
   ChevronDown,
   ChevronUp,
   Focus,
   Minus,
   Plus,
   Route,
-  X,
 } from "lucide-react";
 import {
   campusViewerHash,
-  CAMPUS_SOURCE,
   type CampusFloor,
-  type CampusProfile,
 } from "../indoor-project/campus-link";
+import { BuildingFloorSelector } from "../components/map/building-floor-selector";
+import { MapSectionLayout } from "../components/map/map-section-layout";
 import {
-  campusFilterNote,
-  closedCampusLinks,
-  loadCampusFilters,
-} from "../indoor-project/campus-filters";
-import { loadExcludedStairs } from "../indoor-project/stair-exclusions";
-import type { CentralPath, CentralRequest, CentralResponse } from "./solve";
+  DiscoveryContent,
+  type UIMode,
+} from "../components/discovery-panel/discovery-content";
+import type { VenueRouting } from "../components/discovery-panel/navigation-view";
+import type { POI } from "../types/poi";
+import useFloorStore from "../stores/floor-store";
 import {
   createCampusView,
   type CampusView,
   type SceneStatus,
 } from "./scene-view";
 import { floorOf } from "./scene-data";
+import {
+  campus,
+  campusDirections,
+  example,
+  floorAt,
+  floors,
+  floorTitle,
+  geocoder,
+  homeCategories,
+  levelOf,
+  pickRoom,
+  destination,
+  profiles,
+  profileOf,
+  stacks,
+} from "./venue";
 import scene from "./scene/scene.json";
 import places from "./scene/places.json";
 import "./scene.css";
 
-const floors: CampusFloor[] = ["4", "3", "2", "1", "B"];
-const find = (text: string) =>
-  places.find((p) => p.label.toLowerCase() === text.trim().toLowerCase());
-function number(key: string | null) {
-  return places.find((p) => p.key === key)?.label ?? "";
+type Trip = Awaited<ReturnType<typeof campusDirections>>;
+type Sheet = { state: "half" | "full" | "collapsed" };
+function readLink(search: string) {
+  const params = new URLSearchParams(
+    campusViewerHash(search) === null ? "" : search,
+  );
+  const from = destination(params.get("from")),
+    to = destination(params.get("to")),
+    place = destination(params.get("place"));
+  const start = place ?? from ?? to;
+  return {
+    from,
+    to,
+    place,
+    profile: profileOf(params.get("profile")),
+    floor: start
+      ? floorAt(start.floor!)
+      : (floors.find((f) => f === params.get("floor")) ?? "1"),
+  };
 }
-function floorTitle(f: CampusFloor) {
-  return f === "B" ? "Basement" : "Floor " + f;
-}
+
 export default function CampusScenePage() {
   const { search, pathname } = useLocation();
   const plan = pathname.endsWith("/plan");
-  const query = new URLSearchParams(
-    campusViewerHash(search) === null ? "" : search,
-  );
-  const initial = floors.find((f) => f === query.get("floor")) ?? "1";
-  const [floor, setFloor] = useState(initial);
-  const [from, setFrom] = useState(number(query.get("from")));
-  const [to, setTo] = useState(number(query.get("to") ?? query.get("place")));
-  const [mode, setMode] = useState<CampusProfile>(
-    (query.get("profile") as CampusProfile) ?? "walk",
-  );
-  const [open, setOpen] = useState(!!(from || to) || window.innerWidth > 760);
-  const [message, setMessage] = useState("");
-  const [route, setRoute] = useState<CentralPath>();
-  const [routing, setRouting] = useState(false);
+  const [initial] = useState(() => readLink(search));
+  const [floor, setFloor] = useState(initial.floor);
+  const [profile, setProfile] = useState(initial.profile);
+  const [mode, setMode] = useState<UIMode>(() => {
+    if (initial.place) return "detail";
+    return initial.from || initial.to ? "navigation" : "discovery";
+  });
+  const [selected, setSelected] = useState(initial.place);
+  const [draft, setDraft] = useState({ from: initial.from, to: initial.to });
+  const [navigationKey, setNavigationKey] = useState(0);
+  const [category, setCategory] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<Sheet>({
+    state: mode === "discovery" ? "collapsed" : "half",
+  });
+  const [preview, setPreview] = useState(false);
   const [steps, setSteps] = useState(false);
   const [state, setState] = useState<SceneStatus>("outline");
+  const [trip, setTrip] = useState<Trip>();
   const host = useRef<HTMLDivElement>(null);
+  const container = useRef<HTMLDivElement>(null);
   const map = useRef<CampusView>();
-  const worker = useRef<Worker>();
-  const pick = useRef<(s: string) => void>(() => {});
-  const a = find(from),
-    b = find(to);
-  const qs = new URLSearchParams({ profile: mode });
-  if (a) qs.set("from", a.key);
-  if (b) qs.set("to", b.key);
-  if (!a && !b) qs.set("floor", floor);
-  const atlas = "/projects/campus?" + qs.toString();
+  const pick = useRef<(n: string) => void>(() => {});
+  const qs = new URLSearchParams({ profile });
+  if (mode === "navigation") {
+    if (draft.from) qs.set("from", places[draft.from.id].key);
+    if (draft.to) qs.set("to", places[draft.to.id].key);
+  } else if (selected) qs.set("place", places[selected.id].key);
+  if (qs.size === 1) qs.set("floor", floor);
+  const suffix = "?" + qs.toString();
+  const atlas = "/projects/campus" + suffix;
+  const shareUrl = new URL(
+    useHref({
+      pathname,
+      search:
+        mode === "discovery" && floor === "1" && profile === "walk"
+          ? ""
+          : suffix,
+    }),
+    globalThis.location.href,
+  ).href;
+  useEffect(() => {
+    // Keep a plain reload/bookmark equivalent to opening the Share link.
+    if (shareUrl !== globalThis.location.href)
+      globalThis.history.replaceState(globalThis.history.state, "", shareUrl);
+  }, [shareUrl]);
+  const changeFloor = useCallback(
+    (value: CampusFloor, buildingId?: string, force = false) => {
+      const level = levelOf(value);
+      const store = useFloorStore.getState();
+      const id = buildingId ?? store.currentBuildingId;
+      const stack = stacks.find(
+        (s) => s.id === id && s.floors.some((f) => f.level === level),
+      );
+      store.setCurrentBuildingId(stack?.id ?? "all");
+      store.setCurrentFloor(level);
+      setFloor(value);
+      if (force || value !== host.current?.dataset.floor)
+        map.current?.setFloor(value);
+    },
+    [],
+  );
   function clear() {
-    worker.current?.terminate();
-    worker.current = undefined;
-    setMessage("");
-    setRoute(undefined);
-    setRouting(false);
+    setTrip(undefined);
     map.current?.setRoute(undefined);
   }
-  function changeFloor(f: CampusFloor) {
-    setFloor(f);
-    map.current?.setFloor(f);
+  function discover(group: string | null = null) {
+    clear();
+    setCategory(group);
+    setMode("discovery");
+    setSelected(null);
+    setDraft({ from: null, to: null });
+    setSheet({ state: group ? "half" : "collapsed" });
+  }
+  function select(p: POI) {
+    clear();
+    setSelected(p);
+    setMode("detail");
+    setSheet({ state: "half" });
+    changeFloor(floorAt(p.floor!), p.buildingId);
+    map.current?.focusPlace(places[p.id].number, p.coordinates);
+  }
+  function directions() {
+    setDraft({ from: null, to: selected });
+    setMode("navigation");
+    setSheet({ state: "half" });
   }
   pick.current = (n) => {
-    const target = scene.duplicateTargets.find(
-      (t) => t.floor === floor && t.number === n,
-    );
-    const match = places.find(
-      (p) =>
-        p.number === n &&
-        p.floor === floor &&
-        (!target || target.key === p.key),
-    );
-    if (!match) return;
+    const point = pickRoom(n, floor);
+    if (!point) return;
+    if (mode !== "navigation") {
+      select(point);
+      return;
+    }
     clear();
-    setOpen(true);
-    if (!a && b) setFrom(match.label);
-    else setTo(match.label);
+    setDraft(
+      draft.to && !draft.from
+        ? { from: point, to: draft.to }
+        : { from: draft.from, to: point },
+    );
+    setNavigationKey((k) => k + 1);
+    setSheet({ state: "half" });
   };
+  useLayoutEffect(() => {
+    const store = useFloorStore.getState();
+    store.setCurrentFloor(levelOf(initial.floor));
+    store.setCurrentBuildingId(initial.place?.buildingId ?? "all");
+    return () => {
+      store.setCurrentFloor(0);
+      store.setCurrentBuildingId(null);
+    };
+  }, [initial]);
   useEffect(() => {
     try {
-      map.current = createCampusView(host.current!, initial, setState, (n) =>
-        pick.current(n),
+      const view = createCampusView(
+        host.current!,
+        initial.floor,
+        setState,
+        (n) => pick.current(n),
+        (id) => {
+          const stack = stacks.find((s) => s.id === id);
+          if (!stack) return;
+          const level = useFloorStore.getState().currentFloor;
+          changeFloor(
+            floorAt(
+              stack.floors.some((f) => f.level === level)
+                ? level
+                : stack.defaultFloor,
+            ),
+            id,
+          );
+        },
       );
+      map.current = view;
+      if (initial.place)
+        view.focusPlace(
+          places[initial.place.id].number,
+          initial.place.coordinates,
+        );
+      else if (initial.floor !== "1") view.setFloor(initial.floor);
     } catch {
       setState("unavailable");
     }
     return () => {
       map.current?.dispose();
-      worker.current?.terminate();
+      map.current = undefined;
     };
-  }, [initial]);
+  }, [initial, changeFloor]);
   useEffect(() => {
     map.current?.setPlan(plan);
-  }, [plan, initial]);
-  function directions() {
-    clear();
-    if (!a || !b || a.key === b.key) {
-      setMessage("Choose two different rooms from the campus directory.");
-      return;
-    }
-    const filters = loadCampusFilters();
-    const request: CentralRequest = {
-      from: a.key,
-      to: b.key,
-      mode,
-      closed: [
-        ...loadExcludedStairs(CAMPUS_SOURCE.modelSha256).map(String),
-        ...closedCampusLinks(filters),
-      ],
-      avoidSills: filters.avoidSills,
-      measured: mode === "walk" && filters.measured === true,
-    };
-    const job = new Worker(new URL("route.worker.ts", import.meta.url), {
-      type: "module",
-    });
-    worker.current = job;
-    setRouting(true);
-    const finish = () => {
-      job.terminate();
-      worker.current = undefined;
-      setRouting(false);
-    };
-    job.addEventListener("error", () => {
-      if (worker.current === job) {
-        finish();
-        setMessage("Directions could not load. Try again or open the 2D map.");
-      }
-    });
-    job.addEventListener(
-      "message",
-      ({ data }: MessageEvent<CentralResponse>) => {
-        if (worker.current !== job) return;
-        finish();
-        if ("error" in data) {
-          setMessage(data.error);
-          return;
-        }
-        const path = data.path;
-        setRoute(path);
-        changeFloor(floorOf(path.nodes[0].levelId));
-        map.current?.setRoute(path);
-        setMessage(campusFilterNote(mode, filters) ?? "");
-        if (window.innerWidth <= 760) setOpen(false);
-      },
-    );
-    job.postMessage(request);
-  }
-  const tripFloors = route
-    ? [...new Set(route.nodes.map((n) => floorOf(n.levelId)))]
-    : [];
-  const distance = route ? route.metres.toFixed(1) + " m" : "";
-  const example = () => {
-    clear();
-    setFrom("08-155");
-    setTo("10-1060");
-    setMode("walk");
+  }, [plan]);
+  const focusStep = useCallback(
+    (index: number | null) => {
+      const step = index === null ? undefined : trip?.instructions[index];
+      if (step) changeFloor(floorOf(step.levelId), step.building);
+      map.current?.focusStep(step);
+    },
+    [trip, changeFloor],
+  );
+  const onDraft = useCallback(
+    (from: POI | null, to: POI | null) => setDraft({ from, to }),
+    [],
+  );
+  const venue: VenueRouting = {
+    profile,
+    profiles,
+    onProfile: (value) => setProfile(profileOf(value)),
+    example,
+    shareUrl,
+    portalHost: container.current,
+    focusStep,
+    onDraft,
+    onEdit: () => setSheet({ state: "half" }),
+    clear,
+    async calculate(from, to, value, signal) {
+      const answer = await campusDirections(
+        from.id,
+        to.id,
+        profileOf(value),
+        signal,
+      );
+      signal.throwIfAborted();
+      setTrip(answer);
+      changeFloor(floorOf(answer.path.nodes[0].levelId), from.buildingId);
+      map.current?.setRoute(answer.path);
+      setSheet({ state: "half" });
+      return answer;
+    },
   };
+  function overview() {
+    useFloorStore.getState().setCurrentBuildingId("all");
+    map.current?.fit();
+  }
+  const sidebar = (
+    <DiscoveryContent
+      mode={mode}
+      selectedPOI={mode === "navigation" ? draft.to : selected}
+      navigationKey={navigationKey}
+      hospitalStyle
+      routePreview={preview}
+      indoorGeocoder={geocoder}
+      floorNames={campus.mapConfig.floorNames}
+      onSelectPOI={select}
+      onSelectCategory={discover}
+      shareUrl={shareUrl}
+      handleDirectionsClick={directions}
+      handleBackClick={() => {
+        if (mode === "navigation" && selected) select(selected);
+        else discover();
+      }}
+      discovery={{
+        location: campus,
+        homeCategories,
+        initialCategory: category,
+        placeholder: "Search UNBC campus",
+        onExpand: () => setSheet({ state: "half" }),
+        actions: (
+          <button
+            type="button"
+            onClick={directions}
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#00629d] text-sm font-semibold text-white hover:bg-[#004c81]"
+          >
+            <Route size={17} /> Directions
+          </button>
+        ),
+      }}
+      navigation={{
+        initialDeparturePOI: draft.from,
+        indoorDirections: null,
+        venue,
+        onPresentationChange: setPreview,
+        floorStacks: stacks,
+      }}
+    />
+  );
+  const levels = trip
+    ? [...new Set(trip.path.nodes.map((n) => floorOf(n.levelId)))]
+    : [];
   function status() {
     if (state === "outline") return "Opening campus…";
-    if (state === "loading") return "Preparing " + floorTitle(floor) + "…";
-    if (route && !tripFloors.includes(floor))
-      return "Route on " + tripFloors.map((f) => floorTitle(f)).join(", ");
-    if (route) return floorTitle(floor) + " · Verify access on site";
-    return (
-      <>
-        {floorTitle(floor)}
-        <span className="scene-hint"> · Zoom in to explore rooms</span>
-      </>
-    );
+    if (state === "loading")
+      return "Preparing " + floorTitle(levelOf(floor)) + "…";
+    if (trip && !levels.includes(floor))
+      return "Route on " + levels.map((f) => floorTitle(levelOf(f))).join(", ");
+    return <span className="scene-hint">Zoom in to explore rooms</span>;
   }
   return (
-    <main className="scene-page">
-      <header>
-        <Link to="/" aria-label="Workspaces">
-          <ArrowLeft size={19} />
-          <span>Workspaces</span>
-        </Link>
-        <h1>UNBC campus</h1>
-        <nav aria-label="Map view">
-          <Link to={atlas}>2D map</Link>
-          <Link
-            aria-current={plan ? "page" : undefined}
-            to={"/projects/campus/plan" + search}
-          >
-            Simple 2D
-          </Link>
-          <Link
-            aria-current={plan ? undefined : "page"}
-            to={"/projects/campus/3d" + search}
-          >
-            3D map
-          </Link>
-        </nav>
-      </header>
-      <div className="scene-body">
-        <aside className={open ? "scene-panel expanded" : "scene-panel"}>
-          <button
-            className="scene-panel-toggle"
-            type="button"
-            onClick={() => setOpen(!open)}
-            aria-expanded={open}
-          >
-            <Route size={18} />{" "}
-            {route ? from + " to " + to + " · " + distance : "Directions"}
-            {open ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
-          </button>
-          {open && (
-            <div className="scene-content">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  directions();
-                }}
-              >
-                <div className="scene-fields">
-                  <label>
-                    From
-                    <input
-                      list="public-room-list"
-                      placeholder="Starting room"
-                      autoComplete="off"
-                      value={from}
-                      onChange={(e) => {
-                        clear();
-                        setFrom(e.target.value);
-                      }}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    aria-label="Swap rooms"
-                    onClick={() => {
-                      clear();
-                      setFrom(to);
-                      setTo(from);
-                    }}
-                  >
-                    <ArrowRightLeft size={16} />
-                  </button>
-                  <label>
-                    To
-                    <input
-                      list="public-room-list"
-                      placeholder="Destination room"
-                      autoComplete="off"
-                      value={to}
-                      onChange={(e) => {
-                        clear();
-                        setTo(e.target.value);
-                      }}
-                    />
-                  </label>
-                </div>
-                <datalist id="public-room-list">
-                  {places.map((p) => (
-                    <option value={p.label} key={p.key} />
-                  ))}
-                </datalist>
-                <label>
-                  Route profile
-                  <select
-                    value={mode}
-                    onChange={(e) => {
-                      clear();
-                      setMode(e.target.value as CampusProfile);
-                    }}
-                  >
-                    <option value="walk">Walking</option>
-                    <option value="nosteps">Avoid steps</option>
-                    <option value="strict">Step and clearance checks</option>
-                  </select>
-                </label>
-                <button type="submit" disabled={routing}>
-                  {routing ? "Finding route…" : "Get directions"}
-                </button>
-              </form>
-              {message && <p role="status">{message}</p>}
-              {route ? (
-                <div className="scene-result">
-                  <div>
-                    <strong>{distance}</strong>
-                    <button
-                      aria-label="Clear directions"
-                      type="button"
-                      onClick={clear}
-                    >
-                      <X size={17} />
-                    </button>
-                  </div>
-                  {tripFloors.length > 1 && (
-                    <div className="scene-trip">
-                      {tripFloors.map((f) => (
-                        <button
-                          type="button"
-                          key={f}
-                          aria-pressed={floor === f}
-                          onClick={() => changeFloor(f)}
-                        >
-                          {floorTitle(f)}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <Link to={atlas}>Step-by-step directions in 2D →</Link>
-                  <p>
-                    Verify access on site. A step-free route is not guaranteed.
-                  </p>
-                  {route.changes.map((c, i) => (
-                    <p key={i}>
-                      {c.name} · {c.kind} to {floorTitle(floorOf(c.to))}
-                    </p>
-                  ))}
-                  {route.warnings.map((w) => (
-                    <p key={w}>{w}</p>
-                  ))}
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="scene-example"
-                  onClick={example}
-                >
-                  Try 08-155 to 10-1060
-                </button>
-              )}
-            </div>
-          )}
-        </aside>
-        <section className="scene-map" aria-label="Campus model">
+    <main
+      className="h-dvh"
+      style={{ overflow: "clip" }}
+      aria-label="UNBC campus"
+    >
+      <MapSectionLayout
+        compactOverlay
+        desktopPanelPlacement="overlay"
+        desktopSidebarWidth={360}
+        showDesktopSidebar
+        onToggleDesktopSidebar={() => {}}
+        routePreview={preview}
+        sidebar={sidebar}
+        sheetRequest={sheet}
+      >
+        <div className="scene-map" ref={container}>
           <div
             ref={host}
             className="scene-viewport"
             data-floor={floor}
             data-status={state}
           />
-          <div className="scene-top">
-            <button type="button" onClick={() => map.current?.fit()}>
-              <Focus size={16} /> Fit campus
-            </button>
-            {scene.floors[floor].steps && (
-              <select
-                aria-label="Theatre display"
-                value={steps ? "steps" : "solid"}
-                onChange={(e) => {
-                  const value = e.target.value === "steps";
-                  setSteps(value);
-                  map.current?.setSteps(value);
-                }}
+          <div className={preview ? "hidden md:contents" : "contents"}>
+            <nav aria-label="Map view" className="scene-switch">
+              <Link to="/" aria-label="Workspaces" title="Workspaces">
+                <ArrowLeft size={17} />
+              </Link>
+              <Link to={atlas}>2D map</Link>
+              <Link
+                aria-current={plan ? "page" : undefined}
+                to={"/projects/campus/plan" + suffix}
               >
-                <option value="solid">Solid rooms</option>
-                <option value="steps">Theatre steps</option>
-              </select>
-            )}
-          </div>
-          <div className="scene-rail">
-            <div role="group" aria-label="Floor">
-              {floors.map((f) => (
-                <button
-                  type="button"
-                  key={f}
-                  aria-pressed={floor === f}
-                  aria-label={floorTitle(f)}
-                  title={floorTitle(f)}
-                  onClick={() => changeFloor(f)}
-                >
-                  {f}
-                </button>
-              ))}
+                Simple 2D
+              </Link>
+              <Link
+                aria-current={plan ? undefined : "page"}
+                to={"/projects/campus/3d" + suffix}
+              >
+                3D map
+              </Link>
+            </nav>
+            <div className="scene-level">
+              <BuildingFloorSelector
+                stacks={stacks}
+                onOverview={overview}
+                onLevelChange={(level) => {
+                  if (mode === "detail") discover();
+                  changeFloor(floorAt(level), undefined, true);
+                }}
+                onBuildingChange={(stack) => {
+                  if (mode === "detail") discover();
+                  changeFloor(floorAt(stack.defaultFloor), stack.id);
+                  if (stack.id === "all") overview();
+                  else map.current?.focusBuilding(stack.id);
+                }}
+              />
             </div>
-            <div role="group" aria-label="Camera">
+            <div className="scene-camera" role="group" aria-label="Camera">
               <button
-                type="button"
+                aria-label="Fit campus"
+                title="Fit campus"
+                onClick={overview}
+              >
+                <Focus size={18} />
+              </button>
+              <button
                 aria-label="Zoom in"
                 title="Zoom in"
                 onClick={() => map.current?.zoom(1.75)}
@@ -402,7 +397,6 @@ export default function CampusScenePage() {
                 <Plus size={18} />
               </button>
               <button
-                type="button"
                 aria-label="Zoom out"
                 title="Zoom out"
                 onClick={() => map.current?.zoom(1 / 1.75)}
@@ -412,7 +406,6 @@ export default function CampusScenePage() {
               {!plan && (
                 <>
                   <button
-                    type="button"
                     aria-label="Tilt up"
                     title="Tilt up"
                     onClick={() => map.current?.tilt(0.2)}
@@ -420,7 +413,6 @@ export default function CampusScenePage() {
                     <ChevronUp size={18} />
                   </button>
                   <button
-                    type="button"
                     aria-label="Tilt down"
                     title="Tilt down"
                     onClick={() => map.current?.tilt(-0.2)}
@@ -430,49 +422,63 @@ export default function CampusScenePage() {
                 </>
               )}
             </div>
-          </div>
-          <details className="scene-key">
-            <summary>Map key</summary>
-            <div>
-              <div>
-                <i style={{ background: scene.pathwayColor }} />
-                Walking area
-              </div>
-              {Object.entries(scene.colors).map(([name, color]) => (
-                <div key={name}>
-                  <i style={{ background: color }} />
-                  {name === "retail" ? "Retail" : "Dining"}
+            <div className="scene-options">
+              <details className="scene-key">
+                <summary>Map key</summary>
+                <div>
+                  <div>
+                    <i style={{ background: scene.pathwayColor }} /> Walking
+                    area
+                  </div>
+                  {Object.entries(scene.colors).map(([name, color]) => (
+                    <div key={name}>
+                      <i style={{ background: color }} />
+                      {name === "retail" ? "Retail" : "Dining"}
+                    </div>
+                  ))}
+                  <p>
+                    Numbers on shared pathways mark locations. Raised colours
+                    show room use. Open fronts can still be passable. Tap ↑↓ for
+                    an elevator name. Check service at amber markers and verify
+                    access on site.
+                  </p>
                 </div>
-              ))}
-              <p>
-                Numbers on shared pathways mark locations. Raised colours show
-                room use. Open fronts can still be passable. Tap ↑↓ for an
-                elevator name. Check service at amber markers and verify access
-                on site.
-              </p>
+              </details>
+              {scene.floors[floor].steps && (
+                <select
+                  aria-label="Theatre display"
+                  value={steps ? "steps" : "solid"}
+                  onChange={(e) => {
+                    const value = e.target.value === "steps";
+                    setSteps(value);
+                    map.current?.setSteps(value);
+                  }}
+                >
+                  <option value="solid">Solid rooms</option>
+                  <option value="steps">Theatre steps</option>
+                </select>
+              )}
             </div>
-          </details>
+          </div>
           {state === "failed" || state === "unavailable" ? (
-            <div className="scene-error" role="alert">
+            <div className="scene-message" role="alert">
               {state === "failed" ? (
                 <>
                   Could not open this drawing.{" "}
-                  <button type="button" onClick={() => map.current?.retry()}>
-                    Retry
-                  </button>
+                  <button onClick={() => map.current?.retry()}>Retry</button>
                 </>
               ) : (
-                "3D requires WebGL."
+                "This view requires WebGL."
               )}{" "}
               <Link to={atlas}>Open the 2D map</Link>
             </div>
           ) : (
-            <div className="scene-status" role="status">
+            <div role="status" className="scene-status">
               {status()}
             </div>
           )}
-        </section>
-      </div>
+        </div>
+      </MapSectionLayout>
     </main>
   );
 }

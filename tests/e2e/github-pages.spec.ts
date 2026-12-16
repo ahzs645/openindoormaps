@@ -1,8 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { generateFloorOpeningFixture } from "../fixtures/indoor-floor-opening";
 import { readIndoorProject } from "../../app/indoor-project/package";
 import west from "../../app/campus-map/west-entrance.json" with { type: "json" };
+
+async function changeCampusFloor(page: Page, name: string) {
+  await page.getByRole("button", { name: "Open level selector" }).click();
+  await page.getByRole("menuitemradio", { name, exact: true }).click();
+}
 
 const base = process.env.PAGES_BASE_PATH ?? "/openindoormaps/";
 let zipPath = process.env.INDOOR_PROJECT_ZIP ?? "";
@@ -227,14 +232,15 @@ test("The public 3D map paints the campus before preloading one interior", async
   });
   await page.getByRole("button", { name: "Fit campus" }).click();
   await expect(view).toHaveAttribute("data-layer", "outline");
+  await page.getByRole("button", { name: "Directions", exact: true }).click();
   await page.getByRole("button", { name: "Try 08-155 to 10-1060" }).click();
   await page.getByRole("button", { name: "Get directions" }).click();
-  await expect(page.locator(".scene-result strong")).toHaveText("30.1 m", {
+  await expect(page.getByTestId("route-summary")).toContainText("30.1 m", {
     timeout: 20_000,
   });
   await expect(view).toHaveAttribute("data-layer", "interior");
   expect(files).toEqual(["campus", "1"]);
-  await page.getByRole("button", { name: "Floor 2", exact: true }).click();
+  await changeCampusFloor(page, "Floor 2");
   await expect(view).toHaveAttribute("data-status", "ready", {
     timeout: 15_000,
   });
@@ -259,12 +265,24 @@ test("Simple 2D switches between the detailed atlas and the coloured floor witho
   await page.getByRole("button", { name: "Directions", exact: true }).click();
   await page.getByRole("button", { name: "Try 08-155 to 10-1060" }).click();
   await page.getByRole("button", { name: "Get directions" }).click();
-  await expect(page.locator(".scene-panel-toggle")).toContainText("30.1 m", {
+  await expect(page.getByTestId("route-summary")).toContainText("30.1 m", {
     timeout: 20_000,
   });
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByTestId("mobile-current-instruction")).toContainText(
+    "08-155",
+  );
+  await page.getByRole("button", { name: "Next step", exact: true }).click();
+  await expect(page.getByTestId("mobile-current-instruction")).toContainText(
+    "building 10",
+  );
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Collapse map panel" })
+    .click({ position: { x: 15, y: 170 } });
   await page.getByRole("link", { name: "3D map", exact: true }).click();
   await expect(page.getByRole("button", { name: "Tilt up" })).toBeVisible();
-  await expect(page.locator(".scene-panel-toggle")).toContainText("30.1 m");
+  await expect(page.getByTestId("route-summary")).toContainText("30.1 m");
   await page.getByRole("link", { name: "2D map", exact: true }).click();
   await expect(page).toHaveURL(
     /#\/projects\/campus\?profile=walk&from=.+&to=.+/,
@@ -332,7 +350,7 @@ test("Simple 2D and 3D only show theatre tiers on request", async ({
     timeout: 30_000,
   });
   await expect(mode).toHaveValue("solid");
-  await page.getByRole("button", { name: "Floor 2", exact: true }).click();
+  await changeCampusFloor(page, "Floor 2");
   await expect(view).toHaveAttribute("data-status", "ready", {
     timeout: 30_000,
   });
@@ -340,12 +358,12 @@ test("Simple 2D and 3D only show theatre tiers on request", async ({
   await mode.selectOption("steps");
   await page.getByRole("link", { name: "3D map", exact: true }).click();
   await expect(mode).toHaveValue("steps");
-  await page.getByRole("button", { name: "Floor 3", exact: true }).click();
+  await changeCampusFloor(page, "Floor 3");
   await expect(view).toHaveAttribute("data-status", "ready", {
     timeout: 30_000,
   });
   await mode.selectOption("solid");
-  await page.getByRole("button", { name: "Floor 4", exact: true }).click();
+  await changeCampusFloor(page, "Floor 4");
   await expect(view).toHaveAttribute("data-status", "ready", {
     timeout: 30_000,
   });
@@ -373,10 +391,79 @@ test("Elevators follow the selected floor in Simple 2D and 3D", async ({
   await expect(button.locator("span")).toBeHidden();
   await page.getByRole("link", { name: "3D map", exact: true }).click();
   await expect(markers).toHaveCount(9);
-  await page.getByRole("button", { name: "Floor 4", exact: true }).click();
+  await changeCampusFloor(page, "Floor 4");
   await ready();
   await expect(markers).toHaveCount(6);
-  await page.getByRole("button", { name: "Basement", exact: true }).click();
+  await changeCampusFloor(page, "Basement");
   await ready();
   await expect(markers).toHaveCount(0);
+});
+
+test("The shared campus picker, place card and lift directions follow actual floors", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.goto(base + "#/projects/campus/3d");
+  const view = page.locator(".scene-viewport");
+  await expect(view).toHaveAttribute("data-status", "ready", {
+    timeout: 30_000,
+  });
+  const picker = page.getByRole("button", { name: "Open level selector" });
+  await picker.click();
+  await page
+    .getByRole("menuitem", { name: "Change the currently selected building" })
+    .click();
+  await page
+    .getByRole("menuitem", { name: "Building 06", exact: true })
+    .click();
+  await expect(page.getByRole("menuitemradio")).toHaveCount(2);
+  await page.getByRole("menuitemradio", { name: "Floor 3" }).click();
+  await expect(view).toHaveAttribute("data-floor", "3");
+  await expect(view).toHaveAttribute("data-layer", "interior", {
+    timeout: 15_000,
+  });
+  await page.getByPlaceholder(/Search UNBC/).fill("bookstore");
+  await page
+    .getByRole("button", { name: /07-240/ })
+    .first()
+    .click();
+  await expect(picker).toHaveAttribute("title", "Building 07");
+  await expect(view).toHaveAttribute("data-floor", "1");
+  await expect(page.getByText("Bookstore", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Directions", exact: true }).click();
+  await page.getByPlaceholder("Choose starting point").fill("07-236");
+  await page
+    .getByRole("button", { name: /07-236/ })
+    .first()
+    .click();
+  await expect(page.getByTestId("route-summary")).toContainText("3.9 m");
+  await page
+    .getByRole("combobox", { name: "Route profile" })
+    .selectOption("nosteps");
+  await expect(page.getByTestId("route-summary")).toContainText("3.9 m");
+  await page.getByPlaceholder("Choose starting point").fill("10-1000");
+  const dest = page.getByPlaceholder(/Choose destination/);
+  await dest.fill("10-2000");
+  await dest.press("Enter");
+  await expect(page.getByTestId("route-summary")).toContainText("12.4 m");
+  await expect(page).toHaveURL(/profile=nosteps&from=.+&to=.+/);
+  await page.reload();
+  await expect(page.getByTestId("route-summary")).toContainText("12.4 m", {
+    timeout: 20_000,
+  });
+  await expect(view).toHaveAttribute("data-layer", "interior", {
+    timeout: 20_000,
+  });
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByTestId("hospital-desktop-preview")).toBeVisible();
+  const next = page.getByRole("button", { name: "Next step", exact: true });
+  await next.click();
+  await expect(view).toHaveAttribute("data-floor", "1");
+  await next.click();
+  await expect(view).toHaveAttribute("data-floor", "2");
+  await expect(picker).toHaveAttribute("title", "Building 10");
+  await page
+    .getByRole("button", { name: "Previous step", exact: true })
+    .click();
+  await expect(view).toHaveAttribute("data-floor", "1");
 });

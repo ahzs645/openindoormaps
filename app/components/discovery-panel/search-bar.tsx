@@ -28,6 +28,7 @@ export default function SearchBar({
           size="sm"
           variant="ghost"
           className="absolute left-3 top-1/2 -translate-y-1/2 p-0"
+          aria-label="Back to categories"
           onClick={onBack}
         >
           <ArrowLeft size={18} className="text-gray-500" />

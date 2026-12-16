@@ -13,9 +13,26 @@ function Badge({ children }: { children: string }) {
   );
 }
 
-export function BuildingFloorSelector({
+export function MapBuildingFloorSelector({
   stacks,
 }: {
+  stacks: VenueFloorStack[];
+}) {
+  const { map } = useMap();
+  return <BuildingFloorSelector stacks={stacks} map={map} />;
+}
+
+export function BuildingFloorSelector({
+  map,
+  stacks,
+  onBuildingChange,
+  onOverview,
+  onLevelChange,
+}: {
+  map?: import("maplibre-gl").Map | null;
+  onBuildingChange?: (stack: VenueFloorStack) => void;
+  onOverview?: () => void;
+  onLevelChange?: (floor: number) => void;
   stacks: VenueFloorStack[];
 }) {
   const {
@@ -24,7 +41,7 @@ export function BuildingFloorSelector({
     setCurrentFloor,
     setCurrentBuildingId,
   } = useFloorStore();
-  const { map } = useMap();
+
   const [open, setOpen] = useState(false);
   const [showBuildings, setShowBuildings] = useState(false);
   const building =
@@ -40,6 +57,7 @@ export function BuildingFloorSelector({
     setCurrentBuildingId(stack.id);
     setCurrentFloor(stack.defaultFloor);
     setShowBuildings(false);
+    onBuildingChange?.(stack);
     const bounds = stack.floors.find(
       (entry) => entry.level === stack.defaultFloor,
     )?.bounds;
@@ -131,7 +149,10 @@ export function BuildingFloorSelector({
               </Menu.Label>
               <Menu.RadioGroup
                 value={String(currentFloor)}
-                onValueChange={(value) => setCurrentFloor(Number(value))}
+                onValueChange={(value) => {
+                  setCurrentFloor(Number(value));
+                  onLevelChange?.(Number(value));
+                }}
               >
                 {[...building.floors]
                   .sort((a, b) => b.level - a.level)
@@ -174,8 +195,11 @@ export function BuildingFloorSelector({
             </>
           )}
           <Menu.Separator className="my-2 h-px bg-slate-200" />
-          <Menu.Item className={rows} onSelect={() => setCurrentFloor(-100)}>
-            Campus outdoors
+          <Menu.Item
+            className={rows}
+            onSelect={onOverview ?? (() => setCurrentFloor(-100))}
+          >
+            {onOverview ? "Fit campus" : "Campus outdoors"}
           </Menu.Item>
         </Menu.Content>
       </Menu.Portal>

@@ -16,6 +16,14 @@ import {
 } from "../../app/campus-map/solve";
 import { campusViewerHash } from "../../app/indoor-project/campus-link";
 
+import {
+  campusInstructions,
+  geocoder,
+  stacks,
+  destinations,
+  levelOf,
+} from "../../app/campus-map/venue";
+import index from "../../app/campus-map/directory.json";
 const base = new URL("../../app/campus-map/", import.meta.url);
 const data: CentralData = JSON.parse(
   readFileSync(new URL("network.json", base), "utf8"),
@@ -184,4 +192,68 @@ test("Concourse routes, suite approaches and permission checks survive schematic
   });
   if ("error" in pickup) assert.fail(pickup.error);
   assert.equal(pickup.path.metres.toFixed(2), "64.20");
+});
+
+test("Search, place cards and the level selector use exactly the published campus stops", () => {
+  assert.equal(index.graph, info.graph);
+  assert.equal(
+    index.places,
+    createHash("sha256")
+      .update(readFileSync(new URL("scene/places.json", base)))
+      .digest("hex"),
+  );
+  assert.equal(destinations.length, places.length);
+  for (const p of destinations) {
+    assert.equal(p.name, places[p.id].label);
+    assert.equal(p.floor, levelOf(places[p.id].floor));
+    assert.ok(
+      stacks
+        .find((b) => b.id === p.buildingId)
+        ?.floors.some((f) => f.level === p.floor),
+    );
+    assert.ok(p.coordinates.every(Number.isFinite));
+  }
+  assert.equal(geocoder.indoorGeocodeInput("Bookstore").name, "07-240");
+  assert.equal(geocoder.indoorGeocodeInput("10-1590").name, "10-1590");
+  assert.ok(
+    geocoder.getAutocompleteResults("café").some((s) => s.name === "07-312"),
+  );
+  assert.deepEqual(
+    stacks.find((b) => b.id === "06")?.floors.map((f) => f.level),
+    [3, 2],
+  );
+});
+
+test("Shared directions preserve the original path and board the lift on the departure floor", () => {
+  const solve = makeCentralSolver(data);
+  for (const [from, to] of [
+    ["08-155", "10-1060"],
+    ["10-1000", "10-2000"],
+  ]) {
+    const key = (label: string) => places.find((p) => p.label === label)!.key;
+    const response = solve({
+      from: key(from),
+      to: key(to),
+      mode: "walk",
+      closed: [],
+    });
+    if ("error" in response) assert.fail(response.error);
+    const original = structuredClone(response.path);
+    const steps = campusInstructions(response.path, from, to);
+    assert.deepEqual(response.path, original);
+    assert.ok(
+      steps[0].message.includes(from) && steps.at(-1)?.message.includes(to),
+    );
+    if (from === "08-155")
+      assert.ok(
+        steps.some((s) => s.type === "building-change" && s.building === "10"),
+      );
+    else {
+      const i = steps.findIndex((s) => s.type === "floor-change");
+      assert.ok(i > 0);
+      assert.equal(floorOf(steps[i].levelId), "1");
+      assert.equal(floorOf(steps[i + 1].levelId), "2");
+      assert.match(steps[i].message, /lift up/);
+    }
+  }
 });

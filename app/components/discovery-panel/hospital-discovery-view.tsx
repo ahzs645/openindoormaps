@@ -36,11 +36,22 @@ const HOME_CATEGORIES = [
 
 export default function HospitalDiscoveryView({
   location,
+  homeCategories = HOME_CATEGORIES,
+  placeholder = "Search the hospital...",
+  actions,
+  onExpand,
   initialCategory,
   indoorGeocoder,
   onSelectPOI,
 }: {
-  location: LocationConfig;
+  location: {
+    data: Pick<LocationConfig["data"], "pois" | "categories">;
+    mapConfig: Pick<LocationConfig["mapConfig"], "floorNames">;
+  };
+  homeCategories?: typeof HOME_CATEGORIES;
+  placeholder?: string;
+  actions?: React.ReactNode;
+  onExpand?: () => void;
   initialCategory?: string | null;
   indoorGeocoder: IndoorGeocoder;
   onSelectPOI: (poi: POI) => void;
@@ -83,7 +94,7 @@ export default function HospitalDiscoveryView({
     <div data-testid="hospital-discovery" className="space-y-3">
       <div className="flex items-center gap-2">
         <SearchBar
-          placeholder="Search the hospital..."
+          placeholder={placeholder}
           compact
           isSearching={searching || category !== null}
           searchQuery={query || (searching ? "" : (category ?? ""))}
@@ -91,20 +102,27 @@ export default function HospitalDiscoveryView({
             setQuery(event.target.value);
             setSearching(true);
           }}
-          onFocus={() => setSearching(true)}
+          onFocus={() => {
+            setSearching(true);
+            onExpand?.();
+          }}
           onBack={back}
         />
         <button
           type="button"
           aria-label="Preferences"
           aria-expanded={settings}
-          onClick={() => setSettings(!settings)}
+          onClick={() => {
+            setSettings(!settings);
+            onExpand?.();
+          }}
           className="flex size-11 shrink-0 items-center justify-center rounded-full border border-gray-100 text-gray-500 shadow-sm"
         >
           <SlidersHorizontal size={18} />
         </button>
       </div>
       {settings && <NavigationSettings />}
+      {!searching && !category && !settings && actions}
       {searching && query && (
         <SuggestionsList
           suggestions={results}
@@ -172,11 +190,12 @@ export default function HospitalDiscoveryView({
       )}
       {!(searching && query) && !category && (
         <div className="grid grid-cols-2 gap-2.5">
-          {HOME_CATEGORIES.map(({ name, Icon }, index) => (
+          {homeCategories.map(({ name, Icon }, index) => (
             <button
               type="button"
               key={name}
               onClick={() => {
+                onExpand?.();
                 setCategory(name);
                 setSearching(false);
               }}

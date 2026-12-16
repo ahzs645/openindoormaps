@@ -6,10 +6,8 @@ import useDirections from "~/hooks/use-directions";
 import { useIndoorGeocoder } from "~/hooks/use-indoor-geocder";
 import useFloorStore from "~/stores/floor-store";
 import { POI } from "~/types/poi";
-import HospitalDiscoveryView from "./hospital-discovery-view";
-import DiscoveryView from "./discovery-view";
-import LocationDetail from "./location-detail";
-import NavigationView, { type RouteState } from "./navigation-view";
+import { DiscoveryContent, type UIMode } from "./discovery-content";
+import type { RouteState } from "./navigation-view";
 import { buildPoiMap } from "~/utils/poi-map";
 import {
   buildDeepLinkUrl,
@@ -21,8 +19,6 @@ import { findPoiById, poiFromFeature } from "~/utils/poi";
 import { MapGeoJSONFeature, MapMouseEvent } from "maplibre-gl";
 import type { LocationConfig } from "~/types/location";
 import { mapReady } from "~/components/map/map-ready";
-
-type UIMode = "discovery" | "detail" | "navigation";
 
 interface DiscoveryPanelProps {
   location: LocationConfig;
@@ -303,63 +299,34 @@ export default function DiscoveryPanel({
   ]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div
-        className={
-          routePreview
-            ? "min-h-0 flex-1 overflow-hidden p-4"
-            : "min-h-0 flex-1 overflow-y-auto p-4"
-        }
-      >
-        {mode === "discovery" && location.ui?.hospitalStyle && (
-          <HospitalDiscoveryView
-            location={location}
-            initialCategory={discoveryCategory}
-            indoorGeocoder={indoorGeocoder}
-            onSelectPOI={handleSelectPOI}
-          />
-        )}
-        {mode === "discovery" && !location.ui?.hospitalStyle && (
-          <DiscoveryView
-            indoorGeocoder={indoorGeocoder}
-            onSelectPOI={handleSelectPOI}
-            topLocations={location.data.topLocations}
-            floorNames={floorNames}
-          />
-        )}
-        {mode === "detail" && selectedPOI && (
-          <LocationDetail
-            key={selectedPOI.id}
-            selectedPOI={selectedPOI}
-            hospitalStyle={location.ui?.hospitalStyle}
-            onSelectCategory={(category) => {
-              setDiscoveryCategory(category);
-              setMode("discovery");
-            }}
-            floorNames={floorNames}
-            shareUrl={buildDeepLinkUrl({ poi: selectedPOI.id })}
-            handleDirectionsClick={() => setMode("navigation")}
-            handleBackClick={handleBackClick}
-          />
-        )}
-        {mode === "navigation" && (
-          <NavigationView
-            onPresentationChange={handlePresentationChange}
-            floorStacks={location.data.floorStacks}
-            handleBackClick={handleBackClick}
-            selectedPOI={selectedPOI}
-            indoorGeocoder={indoorGeocoder}
-            indoorDirections={routesReady ? indoorDirections : null}
-            initialDeparture={pendingDeparture}
-            initialDeparturePOI={pendingDeparturePOI}
-            initialAccessible={pendingAccessible}
-            routeTiming={location.routeTiming}
-            hospitalStyle={location.ui?.hospitalStyle}
-            floorNames={floorNames}
-            onRouteChange={handleRouteChange}
-          />
-        )}
-      </div>
-    </div>
+    <DiscoveryContent
+      mode={mode}
+      selectedPOI={selectedPOI}
+      routePreview={routePreview}
+      hospitalStyle={location.ui?.hospitalStyle}
+      indoorGeocoder={indoorGeocoder}
+      floorNames={floorNames}
+      handleBackClick={handleBackClick}
+      onSelectPOI={handleSelectPOI}
+      onSelectCategory={(category) => {
+        setDiscoveryCategory(category);
+        setMode("discovery");
+      }}
+      handleDirectionsClick={() => setMode("navigation")}
+      shareUrl={selectedPOI ? buildDeepLinkUrl({ poi: selectedPOI.id }) : ""}
+      discovery={{ location, initialCategory: discoveryCategory }}
+      navigation={{
+        map,
+        onPresentationChange: handlePresentationChange,
+        floorStacks: location.data.floorStacks,
+        indoorDirections: routesReady ? indoorDirections : null,
+        initialDeparture: pendingDeparture,
+        initialDeparturePOI: pendingDeparturePOI,
+        initialAccessible: pendingAccessible,
+        routeTiming: location.routeTiming,
+        onRouteChange: handleRouteChange,
+      }}
+      topLocations={location.data.topLocations}
+    />
   );
 }

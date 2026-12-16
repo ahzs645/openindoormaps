@@ -193,6 +193,7 @@ and the compact index digest. Keep that directory outside the Pages build.
 ```sh
 node --max-old-space-size=6200 --import tsx scripts/indoor/export-campus-scene.mjs \
   "$ROOT/data" "$FLOOR_SHA" app/campus-map/scene
+node scripts/indoor/export-campus-directory.mjs
 npm run build:pages
 npm run test:pages -- --grep 'public 3D map|Simple 2D|Neighbouring buildings'
 ```
@@ -397,3 +398,20 @@ selection and native heights. Test missing or corrupt binaries and confirm
 the legacy floor loads. Time navigation through the **Map drawn** status,
 including source indexing and the rendered frame, with the same viewport,
 browser and compression on both builds.
+
+### Shared campus controls
+
+Simple 2D and 3D share the hospital discovery panel, location cards, building
+and level menus, direction inputs, share links and step preview. The campus
+adapter in `app/campus-map/venue.ts` keeps the public stop key, building and
+display floor together. Always use the atlas floor assignment. Room numbers
+do not encode the displayed floor. The camera follows native route points and
+changes the drawing after a lift or stair instruction.
+
+Refresh the directory after exporting a scene. It binds the search descriptions
+and anchor points to the public graph and the ordered public place list. The
+standalone detailed 2D atlas retains its own sandbox and accepts the same
+checked place or trip keys. Neither scene view needs the private viewer ZIP.
+Keep solving in the campus worker so closure rules and all three route
+profiles stay in effect. Use the Pages tests to check the sample walk,
+bookstore card, lift and shared mobile directions before publication.

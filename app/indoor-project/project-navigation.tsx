@@ -587,6 +587,7 @@ export function ProjectNavigation({
       {routeLinkNotice && <p role="status">{routeLinkNotice}</p>}
       {following && steps.length > 0 ? (
         <HospitalRoutePreview
+          portalHost={map?.getContainer()}
           alternateRoute={
             onCampus
               ? {
