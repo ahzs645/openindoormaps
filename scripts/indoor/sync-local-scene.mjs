@@ -1,0 +1,48 @@
+// Sync only the reviewed compiled public entries so a restored checkout can
+// build offline. No datasets, authoring inputs or app imports belong here.
+import { copyFile, mkdir, readFile } from "node:fs/promises";
+import process from "node:process";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const source = resolve(process.argv[2] ?? resolve(root, "../geo-toolkit"));
+const output = resolve(root, "app/indoor-project/vendor/geo-toolkit");
+const pkg = JSON.parse(await readFile(resolve(source, "package.json"), "utf8"));
+const entries = [
+  "local-scene",
+  "indoor/index",
+  "indoor/controls",
+  "indoor/rendering",
+  "indoor/routing",
+  "indoor/provider",
+  "indoor/outdoor",
+  "indoor/accessibility",
+  "indoor/directory",
+  "indoor/geometry",
+  "indoor/guide",
+  "indoor/floors",
+  "indoor/journey",
+  "indoor/providers/openindoormaps",
+];
+if (
+  pkg.name !== "@pgmaps/geo-toolkit" ||
+  pkg.license !== "MIT" ||
+  pkg.exports["./local-scene"]?.default !== "./dist/local-scene.js" ||
+  pkg.exports["./indoor"]?.default !== "./dist/indoor/index.js" ||
+  pkg.exports["./indoor/rendering"]?.default !== "./dist/indoor/rendering.js"
+)
+  throw new Error(
+    "Expected a GeoToolkit build exporting the indoor engine and renderer",
+  );
+const files = entries.flatMap((entry) => [entry + ".js", entry + ".d.ts"]);
+const notices = [
+  "LICENSE",
+  "LICENSE-OpenIndoorMaps.txt",
+  "NOTICE-OpenIndoorMaps.md",
+];
+for (const file of [...files, ...notices]) {
+  const input = resolve(source, notices.includes(file) ? "" : "dist", file);
+  const target = resolve(output, file);
+  await mkdir(dirname(target), { recursive: true });
+  await copyFile(input, target);
+}

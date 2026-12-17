@@ -1,5 +1,11 @@
 import { CAMPUS_SOURCE, type CampusProfile } from "./campus-link";
 
+// Only the general reminder is optional. Keep all path and filter warnings.
+export const campusAccessReminder =
+  import.meta.env?.VITE_CAMPUS_ACCESS_REMINDER === "true"
+    ? "Verify access on site."
+    : "";
+
 /** Both native doors of each vestibule. These can only remove edges. */
 const NORTH = ["2293604", "2293631"];
 const SOUTH = ["1501543", "1501544"];

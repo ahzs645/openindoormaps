@@ -446,8 +446,7 @@ export default function CampusScenePage() {
                   <p>
                     Numbers on shared pathways mark locations. Raised colours
                     show room use. Open fronts can still be passable. Tap ↑↓ for
-                    an elevator name. Check service at amber markers and verify
-                    access on site.
+                    an elevator name. Check service at amber markers.
                   </p>
                 </div>
               </details>

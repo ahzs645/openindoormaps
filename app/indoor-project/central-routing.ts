@@ -1,3 +1,4 @@
+import { runIndoorWorker } from "./vendor/geo-toolkit/indoor/index.js";
 import { useEffect, useState } from "react";
 import {
   campusFilterNote,
@@ -109,36 +110,20 @@ function requestCentral(
   input: CentralRequest,
   signal: AbortSignal,
 ): Promise<CentralResponse> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const worker = new Worker(
-      new URL("../campus-map/route.worker.ts", import.meta.url),
-      { type: "module", name: "campus-central-hallways" },
-    );
-    const dispose = () => {
-      worker.terminate();
-      signal.removeEventListener("abort", abort);
+  return runIndoorWorker<CentralRequest, CentralResponse>(
+    () =>
+      new Worker(new URL("../campus-map/route.worker.ts", import.meta.url), {
+        type: "module",
+        name: "campus-central-hallways",
+      }),
+    input,
+    signal,
+  ).catch(() => {
+    signal.throwIfAborted();
+    return {
+      error:
+        "Could not load the central route worker. Check this campus package.",
     };
-    const abort = () => {
-      dispose();
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", abort, { once: true });
-    worker.onerror = () => {
-      dispose();
-      resolve({
-        error:
-          "Could not load the central route worker. Check this campus package.",
-      });
-    };
-    worker.onmessage = ({ data }: MessageEvent<CentralResponse>) => {
-      dispose();
-      resolve(data);
-    };
-    worker.postMessage(input);
   });
 }
 

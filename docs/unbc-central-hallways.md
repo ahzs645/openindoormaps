@@ -2,6 +2,80 @@
 
 Open **UNBC · Four campus floors** from the home screen, or use `#/projects/campus` under the app's base path. The atlas runs in the browser and includes its own map and planner. It covers the modeled portions of Buildings 03–10. Buildings 02, 11, 12, 14 and 19 have reference drawings only.
 
+## General access reminder
+
+The campus viewer, visitor preview and embedded directions hide the general
+“Verify access on site” message by default. To restore the reminder, set
+`VITE_CAMPUS_ACCESS_REMINDER=true` when building this app or its embedded
+viewer. This setting leaves the routing graph, filters, threshold warnings,
+lift information and access restrictions unchanged.
+
+## Reuse the 3D view
+
+`npm run build:campus` produces `build/campus/campus.js` and its workers and
+drawings under `assets/`. The build skips the site's public directory.
+PGMaps loads the named `campus` export from its development server. Version 2
+uses GeoToolkit's visitor and directory interfaces. Use
+`campus.directory.search(query)` for suggestions, `get(key)` for a saved
+destination and `pick(number, floor)` for a label on the drawing.
+OpenIndoorMaps provides the room names and locations, approved targets for
+repeated labels and search ranking. Directions accept the same opaque keys
+as the public map. See [embed.ts](../app/campus-map/embed.ts). Call the
+mounted viewer's `dispose()` when leaving the page.
+
+The visitor also exposes `campus.manifest`, a GeoToolkit version 1
+description of the public site, buildings, available floors and drawing
+hashes. The revision must match the directory, drawing metadata and
+public graph. The scene worker checks each encoded asset before decoding.
+GeoToolkit manages worker requests, cancellation and shutdown. The source
+adapters in this app supply the worker entry points and implement the public
+projection, network translation and package-specific checks.
+
+An optional fifth argument to `mount` receives the public outline after its
+checksum passes. Treat the arrays as read-only. They are shared with the
+indoor renderer. `outlineHash` identifies the matching drawing. Place
+`local` coordinates are X and Z in metres. The PGMaps development page
+uses its own City control points to place the exterior and room markers.
+Calling `focusBuilding(id)` returns to the selected building indoors.
+
+For a combined journey, the host supplies explicit entrance matches and a
+function that returns a walk on the outdoor graph. `campus.selectIndoorJourney`
+compares valid combinations. PGMaps currently offers this in walking mode
+only. The proposed matches and trail links still need field review.
+
+The embedded visitor also exposes GeoToolkit's `campus.renderIndoorGuide`.
+PGMaps supplies the schematic data for the two UNBC guide sheets. Printed
+keys open an indoor destination only through a separate directory lookup.
+The printed entrance marks do not change the walking graph.
+
+## Public routing and toolkit updates
+
+[visitor-network.ts](../app/campus-map/visitor-network.ts) checks the public
+projection against the campus manifest and rejects review or controlled
+links before constructing a GeoToolkit router. [unbc-policy.ts](../app/campus-map/unbc-policy.ts)
+holds local thresholds, exclusions, the Rotunda walkway alias and warnings.
+The worker retains the source geometry, route instructions and refusal
+messages. The downloadable atlas continues to use its own generated planner.
+
+The standalone app includes compiled GeoToolkit modules for `local-scene`,
+`indoor` and `indoor/rendering` with the applicable licenses and notices.
+This lets a restored checkout build independently. To refresh from a sibling
+checkout and check the visitor, run the following from OpenIndoorMaps.
+
+```sh
+(cd ../geo-toolkit && npm run build)
+node scripts/indoor/sync-local-scene.mjs ../geo-toolkit
+node --import tsx --test tests/unit/campus-*.test.ts
+npm run build:campus
+npm run build:pages
+```
+
+Run the campus browser tests for both the standalone site and the PGMaps
+development page. [campus-toolkit.test.ts](../tests/unit/campus-toolkit.test.ts)
+compares 7,257 public visitor responses with revision `b37dee6`, including
+route geometry, warnings and refusals. Inspect any differences before
+accepting an updated reference.
+
 ## Try the west entrance
 
 Open **Directions**, select **07-179** and **08-S101**, and show the route. Walking climbs six curved steps. **Avoid stairs and marked steps** follows the switchback ramp. Both trips rise one metre on Floor 1. The rounded lengths on the map are 33 m and 46 m. The ramp's grade and turning space still matter. Neither this filter nor the clearance test establishes accessibility.

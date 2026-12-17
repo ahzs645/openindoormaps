@@ -1,18 +1,23 @@
-import { createPlanner } from "./planner.js";
+import { createVisitorPlanner } from "./visitor-network";
 import {
-  atlasTarget,
-  rotundaWalkway,
-  matchesCampusSource,
-  type CampusProfile,
-} from "../indoor-project/campus-link";
+  walkway,
+  volumeNotice,
+  stopNotices,
+  roleNotices,
+  transferNotices,
+  thresholdFlags,
+  thresholdLabels,
+  caution,
+} from "./unbc-policy";
+import { atlasTarget, type CampusProfile } from "../indoor-project/campus-link";
 import type { IndoorEdge, IndoorNode } from "../indoor-project/contract";
-import manifest from "./manifest.json";
 
 type Point = [number, number, number];
 type Place = {
   key: string;
   n: string;
   d: number[];
+  doors?: [number, number | null][];
   b: string;
   role: string;
   status: string;
@@ -90,14 +95,6 @@ export type CentralPath = {
   toDoor: boolean;
 };
 export type CentralResponse = { path: CentralPath } | { error: string };
-const caution: Record<string, string> = {
-  "03-1101": "Confirm passage through 03-1101 before using this door.",
-  "05-306": "The 05-306 bridge has a 50 mm threshold at door 1908600.",
-  "1951047": "The west entrance to Building 09 has a 50 mm threshold.",
-  "2315416": "Door 2315416 has a modeled 50 mm threshold.",
-  shutter: "Check that the cafeteria shutter is open.",
-  low: "Check for low obstructions and raised thresholds.",
-};
 function doorOnly(p: Place) {
   return p.role === "Door only";
 }
@@ -115,66 +112,7 @@ function noPath(p: Place | undefined) {
     return p.n + " is on a local section with no supported campus link.";
 }
 export function makeCentralSolver(db: CentralData) {
-  if (
-    !matchesCampusSource(db.source) ||
-    db.graph !== manifest.graph ||
-    db.v.length !== manifest.vertices ||
-    db.e.length !== manifest.centralEdges ||
-    !Array.isArray(db.checkedEdges) ||
-    db.checkedEdges.length !== manifest.measured.length
-  )
-    throw new Error("Campus graph and map revisions do not match.");
-  // Native directions have no elevated-access or trial option. A mismatched
-  // projection must never introduce a shortcut through a controlled section.
-  const segments = [...db.e, ...db.checkedEdges];
-  const measuredIds = new Set(manifest.measured.map((row) => row[0]));
-  const flights = new Set(
-    manifest.measured.map((row) => row[3]).filter((i) => i >= 0),
-  );
-  if (
-    db.e.some(
-      (e) =>
-        "checked" in e ||
-        measuredIds.has(e.sourceIndex) ||
-        (e.change != null && flights.has(e.change)),
-    ) ||
-    db.t.some((h, i) => flights.has(i) !== (h.checked === true)) ||
-    db.checkedEdges.some((e, i) => {
-      const [edge, a, b, change, native] = manifest.measured[i];
-      if (
-        e.checked !== true ||
-        e.sourceIndex !== edge ||
-        e.a !== a ||
-        e.b !== b ||
-        (e.change ?? -1) !== change
-      )
-        return true;
-      if (change < 0) return e.k !== "walk" && e.k !== "door" && e.k !== "sill";
-      const h = db.t[change];
-      return (
-        h?.k !== "stairs" ||
-        e.k !== "stairs" ||
-        h.nativeId !== String(native) ||
-        !h.steps ||
-        !e.z ||
-        e.z.length !== (e.via?.length ?? 0) + 2
-      );
-    }) ||
-    [...segments, ...db.t].some((e) =>
-      [
-        "controlled",
-        "need",
-        "option",
-        "within",
-        "entry",
-        "staff",
-        "permission",
-        "requiresClosed",
-      ].some((k) => k in e),
-    )
-  )
-    throw new Error("The walking graph contains a review-only link.");
-  const planner = createPlanner({ ...db, e: segments });
+  const { journey, segments, flights } = createVisitorPlanner(db);
   const indices = new Map(db.places.map((p, i) => [p.key, i]));
   function level(u: number) {
     return db.levels[db.v[u][2]];
@@ -210,8 +148,7 @@ export function makeCentralSolver(db: CentralData) {
     for (const endpoint of [p, q]) {
       if (endpoint.volumeOnly)
         return {
-          error:
-            "06-213 is above the seats here. Select the Floor 2 theatre entrance separately.",
+          error: volumeNotice,
         };
       if (
         endpoint.key.startsWith("approach:") &&
@@ -226,28 +163,27 @@ export function makeCentralSolver(db: CentralData) {
       [from, p],
       [to, q],
     ] as const) {
-      if (name === rotundaWalkway.key) {
+      if (name === walkway.key) {
         if (
-          stop.key !== rotundaWalkway.atlasKey ||
-          stop.n !== "04-445" ||
+          stop.key !== walkway.atlasKey ||
+          stop.n !== walkway.number ||
           stop.status !== "Direct" ||
           stop.d.length !== 1 ||
-          stop.d[0] !== rotundaWalkway.station ||
-          level(stop.d[0])[0] !== 402_367
+          stop.d[0] !== walkway.station ||
+          level(stop.d[0])[0] !== walkway.level
         )
           return {
-            error: "This walkway has changed. Check the current Floor 4 map.",
+            error: walkway.moved,
           };
-      } else if (stop.n === "04-445" || name === rotundaWalkway.atlasKey)
+      } else if (stop.n === walkway.number || name === walkway.atlasKey)
         return {
-          error:
-            "This location is marked non-walkable. Choose 04-445 walkway for the Rotunda hall.",
+          error: walkway.blocked,
         };
     }
     if (p.d.length === 0 || q.d.length === 0)
       return { error: noPath(p.d.length === 0 ? p : q)! };
     const useMeasured = measured && mode === "walk";
-    const trip = planner.journey(a, b, {
+    const trip = journey(p.key, q.key, {
       mode,
       closed,
       avoidSills,
@@ -265,17 +201,15 @@ export function makeCentralSolver(db: CentralData) {
       if (
         avoidSills &&
         mode !== "strict" &&
-        planner.journey(a, b, { mode, closed, measured: useMeasured })
+        journey(p.key, q.key, { mode, closed, measured: useMeasured })
       )
         reason =
           "No route avoids every measured raised threshold for this trip.";
       return { error: noPath(p) ?? noPath(q) ?? reason };
     }
     if (
-      trip.options.length > 0 ||
       (!useMeasured && trip.js.some((j) => segments[j].checked)) ||
       trip.measured.some((i) => !flights.has(i)) ||
-      trip.access.length > 0 ||
       trip.vs.length !== trip.js.length + 1
     )
       throw new Error("This route needs a separate access review.");
@@ -284,20 +218,13 @@ export function makeCentralSolver(db: CentralData) {
     const ids = trip.vs.map((v) => "central:" + v);
     const changes: CentralLeg[] = [];
     const warnings = new Set<string>();
-    if ([from, to].includes(rotundaWalkway.key))
-      warnings.add(
-        "04-445 is a landmark on the Floor 4 Rotunda walkway. Stay beside the floor opening.",
-      );
+    if ([from, to].includes(walkway.key)) warnings.add(walkway.notice);
     for (const endpoint of [p, q]) {
       if (endpoint.hallNotice) warnings.add(endpoint.hallNotice);
-      if (endpoint.n === "10-1513")
-        warnings.add(
-          "10-1513 refers to the Floor 1 approach to 10-S103. Stop outside the stair door.",
-        );
-      if (endpoint.role === "Upper hall stop")
-        warnings.add(
-          "Stop in the upper hall. The slopes to 07-239 are steep and excluded.",
-        );
+      const notice = stopNotices.get(endpoint.n);
+      if (notice) warnings.add(notice);
+      const role = roleNotices.get(endpoint.role);
+      if (role) warnings.add(role);
       if (endpoint.role === "Shared area stop")
         warnings.add(
           endpoint.n +
@@ -325,14 +252,10 @@ export function makeCentralSolver(db: CentralData) {
       }
     }
     for (const [id, mm] of trip.sills) {
-      if (
-        [1_908_600, 1_951_047, 2_315_416].includes(id) &&
-        trip.flags.some(
-          (f) => f === String(id) || (f === "05-306" && id === 1_908_600),
-        )
-      )
+      const flag = thresholdFlags.get(id);
+      if (flag && trip.flags.some((f) => f === String(id) || f === flag))
         continue;
-      const label = id === 2_463_762 ? " at 08-216" : "";
+      const label = thresholdLabels.get(id) ?? "";
       warnings.add(
         "Cross a " +
           mm +
@@ -361,10 +284,11 @@ export function makeCentralSolver(db: CentralData) {
       if (
         f === "low" &&
         (trip.sills.length > 0 ||
-          trip.flags.some((t) => ["05-306", "1951047", "2315416"].includes(t)))
+          trip.flags.some((t) => [...thresholdFlags.values()].includes(t)))
       )
         continue;
-      if (caution[f]) warnings.add(caution[f]);
+      const text = caution.get(f);
+      if (text) warnings.add(text);
       else if (/^\d\d-/.test(f))
         warnings.add("Confirm that the passage at " + f + " is open.");
     }
@@ -431,18 +355,8 @@ export function makeCentralSolver(db: CentralData) {
               h.name +
               ". Confirm public access, door operation and both landings before using this flight.",
           );
-        if (h.id === "1620957")
-          warnings.add(
-            "Check both landings on the six curved steps into Building 08. The ramp is beside the stairs.",
-          );
-        if (h.id === "1949419")
-          warnings.add(
-            "Check that door 1948987 opens at the foot of the six side steps into 08-S101. Both landings are on Floor 1.",
-          );
-        if (h.id === "1644499")
-          warnings.add(
-            "Check the west steps and both landings in Building 09.",
-          );
+        const notice = transferNotices.get(h.id);
+        if (notice) warnings.add(notice);
       }
       const nativeId =
         h && /^\d+$/.test(h.nativeId ?? h.id)

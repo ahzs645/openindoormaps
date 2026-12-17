@@ -12,6 +12,7 @@ import {
 } from "../indoor-project/campus-selection";
 import { RouteOverlay } from "../indoor-project/campus-route-overlay";
 import { blankStyles } from "../indoor-project/campus-basemap";
+import { campusAccessReminder } from "../indoor-project/campus-filters";
 import {
   useCampusOptions,
   CampusNetworkPicker,
@@ -1955,16 +1956,18 @@ export default function ProgressiveVisitorPage() {
                       Next
                     </button>
                   </div>
-                  {useCentral && (
-                    <p
-                      className="visitor-preview-warning"
-                      data-testid="campus-route-note"
-                    >
-                      Campus model. Verify access on site.
-                      {central !== "walk" &&
-                        " This filter cannot certify step-free access."}
-                    </p>
-                  )}
+                  {useCentral &&
+                    (campusAccessReminder || central !== "walk") && (
+                      <p
+                        className="visitor-preview-warning"
+                        data-testid="campus-route-note"
+                      >
+                        {campusAccessReminder &&
+                          `Campus model. ${campusAccessReminder}`}
+                        {central !== "walk" &&
+                          " This filter cannot certify step-free access."}
+                      </p>
+                    )}
                   {route &&
                     (route.unknownAccessAreas.length > 0 ||
                       route.unknownAccessibilityEdges > 0 ||

@@ -453,6 +453,7 @@ test("The shared campus picker, place card and lift directions follow actual flo
     .first()
     .click();
   await expect(page.getByTestId("route-summary")).toContainText("3.9 m");
+  await expect(page.getByText(/verify access on site/i)).toHaveCount(0);
   await page
     .getByRole("combobox", { name: "Route profile" })
     .selectOption("nosteps");

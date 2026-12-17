@@ -22,6 +22,7 @@ import {
   toCentralRoute,
 } from "../indoor-project/central-routing";
 import {
+  campusAccessReminder,
   campusFilterNote,
   loadCampusFilters,
 } from "../indoor-project/campus-filters";
@@ -289,7 +290,7 @@ export async function campusDirections(
     ...new Set([
       ...path.warnings,
       campusFilterNote(mode, filters),
-      "Verify access on site.",
+      campusAccessReminder,
     ]),
   ].filter((s): s is string => !!s);
   return { path, instructions, warnings, metres: path.metres };
