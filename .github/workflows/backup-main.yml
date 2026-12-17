@@ -1,0 +1,31 @@
+name: Archive main push
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A separate job per push keeps intermediate snapshots even if a Pages
+# deployment is superseded. The private Drive transfer runs outside GitHub.
+jobs:
+  snapshot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Package tracked files and verify each one against Git
+        run: |
+          python3 scripts/backup-main.py "$GITHUB_SHA" "$RUNNER_TEMP/snapshot"
+          cat "$RUNNER_TEMP/snapshot/snapshot.json"
+      - name: Stage verified archives for transfer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: main-${{ github.sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/snapshot/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
