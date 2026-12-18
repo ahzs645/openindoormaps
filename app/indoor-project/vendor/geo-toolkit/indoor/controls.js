@@ -1,5 +1,7 @@
 import { indoorOverview } from './floors.js';
 import { selectIndoorJourney } from './journey.js';
+/** Metres across the ground along a step. */
+const walked = (points) => points.slice(1).reduce((sum, [x, y], i) => sum + Math.hypot(x - points[i][0], y - points[i][1]), 0) * 0.3048;
 export function createIndoorVisitor(options) {
     const { directory, projection, floors } = options;
     if (!floors.includes(options.initial))
@@ -59,6 +61,7 @@ export function createIndoorVisitor(options) {
                     view.focusPlace(options.label(p), p.local);
                 },
                 clearRoute() {
+                    view.follow(undefined);
                     view.setRoute(undefined);
                 },
                 async directions(from, to, profile, signal) {
@@ -69,13 +72,19 @@ export function createIndoorVisitor(options) {
                         line: indoorOverview(path, projection),
                         metres,
                         warnings,
-                        steps: instructions.map((s) => ({ floor: projection.floorOf(s.levelId), message: s.message })),
-                        show(index) {
+                        steps: instructions.map((s) => ({
+                            floor: projection.floorOf(s.levelId),
+                            message: s.message,
+                            metres: walked(s.pointsFeet),
+                        })),
+                        /** With a guide the camera travels to the step, facing the way it goes. */
+                        show(index, guide) {
                             const step = index === undefined ? undefined : instructions[index];
-                            setFloor(projection.floorOf(step?.levelId ?? path.nodes[0].levelId));
+                            view.follow(step && guide);
                             view.setRoute(path);
+                            setFloor((step && guide?.floor) ?? projection.floorOf(step?.levelId ?? path.nodes[0].levelId));
                             if (step)
-                                view.focusStep(step);
+                                view.focusStep(step, guide);
                         },
                     };
                 },

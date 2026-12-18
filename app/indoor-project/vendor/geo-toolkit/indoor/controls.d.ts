@@ -2,7 +2,7 @@ import type { IndoorProfile } from './accessibility.js';
 import type { IndoorDirectory, IndoorPlace } from './directory.js';
 import type { IndoorDrawing } from './geometry.js';
 import { type IndoorProjection, type IndoorRouteShape } from './floors.js';
-import type { IndoorRoomLabels, IndoorSceneStatus, createIndoorScene } from './rendering.js';
+import type { IndoorGuide, IndoorRoomLabels, IndoorSceneStatus, createIndoorScene } from './rendering.js';
 import { selectIndoorJourney } from './journey.js';
 export interface IndoorDirections {
     path: IndoorRouteShape;
@@ -49,8 +49,10 @@ export declare function createIndoorVisitor<F extends string>(options: IndoorVis
             steps: {
                 floor: F;
                 message: string;
+                metres: number;
             }[];
-            show(index?: number): void;
+            /** With a guide the camera travels to the step, facing the way it goes. */
+            show(index?: number, guide?: IndoorGuide<F>): void;
         }>;
         dispose(): void;
     };

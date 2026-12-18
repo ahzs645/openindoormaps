@@ -77,17 +77,30 @@ export interface IndoorSceneOptions<F extends string> {
 type Step = {
     pointsFeet: number[][];
 };
+/** How a step is followed: from above or at an angle, turned so the way ahead is up the screen. */
+export interface IndoorGuide<F extends string = string> {
+    plan: boolean;
+    /** Screen covered by the host's cards, in CSS pixels. */
+    top?: number;
+    bottom?: number;
+    /** The floor to show, when it is not the step's own: where a lift arrives, for one. */
+    floor?: F;
+    /** Milliseconds the camera takes; 0 for a reader who prefers less motion. */
+    ms?: number;
+}
 export declare function createIndoorScene<F extends string>(host: HTMLElement, options: IndoorSceneOptions<F>): {
     setSheetHeight(height: number): void;
     setPlan(value: boolean): void;
     focusPlace(number: string, coordinates: number[]): void;
     focusBuilding(id: string): void;
-    focusStep(value?: Step): void;
+    focusStep(value?: Step, how?: IndoorGuide<F>): void;
     fit(): void;
     setFloor: (id: F) => void;
     zoom(factor: number): void;
     tilt: (delta: number) => void;
     setSteps(value: boolean): void;
+    /** Reads a trip's floors ahead and leaves the camera to `focusStep`. */
+    follow(how?: IndoorGuide<F>): void;
     setRoute(value: IndoorRouteShape | undefined): void;
     retry(): void;
     dispose(): void;

@@ -2,7 +2,7 @@
 // Adapted from OpenIndoorMaps scene-view. Drawing I/O, annotations, floor
 // identity and projection are supplied by the host. See NOTICE-OpenIndoorMaps.md.
 import * as THREE from 'three';
-import { createLocalMesh, createLocalScene } from '../local-scene.js';
+import { createLocalMesh, createLocalScene, facing } from '../local-scene.js';
 import { distanceFromJourney, floorJourney } from './floors.js';
 const FADE = 160;
 /** A named room can be selected near its middle, label or not, from this many pixels to a metre. */
@@ -50,6 +50,7 @@ export function createIndoorScene(host, options) {
     let route, journey;
     let selected;
     let step;
+    let guide;
     let building;
     function anchor() {
         const label = active?.labels.find(([n]) => n === selected?.number);
@@ -410,7 +411,8 @@ export function createIndoorScene(host, options) {
     function focusJourney() {
         journey = route ? floorJourney(route, level, projection) : undefined;
         distances = new Map();
-        if (!shell || !journey) {
+        // A followed step moves the camera itself, once its floor is here.
+        if (!shell || !journey || guide) {
             change();
             return;
         }
@@ -423,9 +425,39 @@ export function createIndoorScene(host, options) {
         const available = layout === 'overlay' && w < 768 ? Math.max(150, h - bottomInset - topInset) : h;
         focus(box.getCenter(new THREE.Vector3()), Math.max(fitScale * 1.65, (Math.min(w, available) * 0.72) / Math.max(24, span)));
     }
+    /** Frames a step between the host's cards, the way it goes pointing up the screen. */
+    function follow(value, { plan: above, top = 0, bottom = 0, ms = 600 }) {
+        const points = value.pointsFeet.map((p) => new THREE.Vector3(...routePoint(p, level)));
+        if (!points.length)
+            return;
+        const way = points.at(-1).clone().sub(points[0]);
+        const azimuth = Math.hypot(way.x, way.z) > 1
+            ? facing(way.x, way.z)
+            : Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
+        const up = new THREE.Vector3(-Math.sin(azimuth), 0, -Math.cos(azimuth));
+        const right = new THREE.Vector3(Math.cos(azimuth), 0, -Math.sin(azimuth));
+        const along = points.map((p) => p.dot(up));
+        const across = points.map((p) => p.dot(right));
+        const middle = (all) => (Math.min(...all) + Math.max(...all)) / 2;
+        const span = (all) => Math.max(...all) - Math.min(...all);
+        const room = Math.max(120, h - top - bottom);
+        // Enough around a short step to see where it is; never so far out that the rooms are hidden.
+        const zoom = Math.max(fitScale * 1.6, Math.min((room * 0.7) / Math.max(above ? 26 : 40, span(along)), (w * 0.7) / Math.max(above ? 14 : 22, span(across))));
+        const tilt = above ? 1e-6 : 0.9;
+        const target = up
+            .clone()
+            .multiplyScalar(middle(along) - (bottom - top) / 2 / (zoom * Math.cos(tilt)))
+            .addScaledVector(right, middle(across));
+        target.y = points[0].y;
+        plan = above;
+        canvas.setAttribute('aria-label', plan ? labels.plan : labels.scene);
+        viewport.move({ target, zoom, tilt, azimuth }, ms);
+    }
     function focusSelection() {
         if (!shell)
             return;
+        if (guide && step)
+            return follow(step, guide);
         if (selected) {
             focus(new THREE.Vector3(...anchor()), Math.max(fitScale * 3, Math.min(w, h) / 25, 16));
         }
@@ -463,6 +495,36 @@ export function createIndoorScene(host, options) {
         paint();
         notify('ready');
     }
+    function keep(id, drawing) {
+        cache.get(id)?.dispose();
+        cache.delete(id);
+        while (cache.size >= Math.max(2, ahead.size)) {
+            const victim = [...cache.keys()].find((f) => f !== level && !ahead.has(f)) ?? cache.keys().next().value;
+            cache.get(victim).dispose();
+            cache.delete(victim);
+        }
+        cache.set(id, drawing);
+    }
+    /** The floors of a followed trip are read before they are reached, so a lift does not open on nothing. */
+    let ahead = new Set();
+    let reading;
+    function prepare(floors) {
+        reading?.abort();
+        const current = (reading = new AbortController());
+        ahead = floors;
+        for (const id of floors) {
+            if (cache.has(id) || id === level)
+                continue;
+            void options
+                .loadDrawing(id, current.signal)
+                .then((data) => {
+                if (!current.signal.aborted && !disposed && !cache.has(id))
+                    keep(id, createMesh(data));
+            })
+                // It is asked for again, with its own notice, when it is needed.
+                .catch(() => { });
+        }
+    }
     function load(id) {
         request?.abort();
         const current = new AbortController();
@@ -492,12 +554,7 @@ export function createIndoorScene(host, options) {
                 });
             }
             else {
-                if (cache.size >= 2) {
-                    const victim = cache.keys().next().value;
-                    cache.get(victim).dispose();
-                    cache.delete(victim);
-                }
-                cache.set(id, drawing);
+                keep(id, drawing);
                 showDrawing(drawing);
             }
         })
@@ -582,6 +639,11 @@ export function createIndoorScene(host, options) {
                 return;
             plan = value;
             canvas.setAttribute('aria-label', plan ? labels.plan : labels.scene);
+            if (guide && step) {
+                guide = { ...guide, plan };
+                follow(step, guide);
+                return;
+            }
             viewport.setPlan(plan, 0.76);
             if (shell && camera.zoom <= fitScale * 1.01)
                 fit();
@@ -596,8 +658,9 @@ export function createIndoorScene(host, options) {
             building = id;
             focusSelection();
         },
-        focusStep(value) {
+        focusStep(value, how) {
             step = value;
+            guide = value && how;
             if (value)
                 focusSelection();
             else
@@ -621,11 +684,28 @@ export function createIndoorScene(host, options) {
             active?.mode(value);
             change();
         },
+        /** Reads a trip's floors ahead and leaves the camera to `focusStep`. */
+        follow(how) {
+            const followed = guide;
+            guide = how;
+            if (how && route && !ahead.size)
+                prepare(new Set(route.nodes.map((n) => projection.floorOf(n.levelId))));
+            if (how || !followed)
+                return;
+            ahead = new Set();
+            // The view a trip turned goes back to the drawing's own.
+            viewport.setPlan(plan, 0.76);
+        },
         setRoute(value) {
+            if (guide && value && value === route)
+                return;
             selected = undefined;
             building = undefined;
             step = undefined;
             route = value;
+            ahead = new Set();
+            if (guide && value)
+                prepare(new Set(value.nodes.map((n) => projection.floorOf(n.levelId))));
             focusJourney();
         },
         retry() {
@@ -642,6 +722,7 @@ export function createIndoorScene(host, options) {
             cancelAnimationFrame(firstFrame);
             watcher.disconnect();
             request?.abort();
+            reading?.abort();
             shell?.dispose();
             for (const d of cache.values())
                 d.dispose();
