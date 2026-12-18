@@ -13,6 +13,18 @@ export function floorJourney(path, floor, { floorOf, project }) {
     });
     return { segments, stops };
 }
+/** Metres on plan from a point to the walk shown on a floor, or undefined when none of it is there. */
+export function distanceFromJourney({ segments, stops }, [x, , z]) {
+    let near;
+    for (const line of [...segments, ...stops.map((s) => [s.point])])
+        line.forEach(([bx, , bz], i) => {
+            const [ax, , az] = line[Math.max(0, i - 1)];
+            const [dx, dz] = [bx - ax, bz - az];
+            const along = dx || dz ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz))) : 0;
+            near = Math.min(near ?? Infinity, Math.hypot(x - ax - along * dx, z - az - along * dz));
+        });
+    return near;
+}
 export function indoorOverview(path, { floorOf, project }) {
     if (path.nodes.length !== path.edges.length + 1)
         throw new Error('Invalid indoor route shape');

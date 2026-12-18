@@ -3,7 +3,10 @@
 // identity and projection are supplied by the host. See NOTICE-OpenIndoorMaps.md.
 import * as THREE from 'three';
 import { createLocalMesh, createLocalScene } from '../local-scene.js';
-import { floorJourney } from './floors.js';
+import { distanceFromJourney, floorJourney } from './floors.js';
+const FADE = 160;
+/** A named room can be selected near its middle, label or not, from this many pixels to a metre. */
+const ROOMS_FROM = 5;
 function createMesh(data) {
     const mesh = createLocalMesh(data);
     const g = mesh.object.geometry;
@@ -54,6 +57,10 @@ export function createIndoorScene(host, options) {
     }
     const cache = new Map();
     let hits = [];
+    const names = new Map();
+    let alphas = new Map();
+    let painted = 0;
+    let distances = new Map();
     let reveal = false;
     let plan = false;
     let fitScale = 1;
@@ -69,6 +76,101 @@ export function createIndoorScene(host, options) {
         ctx.textBaseline = 'middle';
         ctx.fillStyle = '#203f49';
         ctx.fillText(text, x, y);
+    }
+    /** The host's name for a room on this floor, measured once. */
+    function named(rooms, id) {
+        const key = level + '/' + id;
+        if (!names.has(key)) {
+            const name = rooms.name(level, id);
+            if (name) {
+                ctx.font = roomFont(name);
+                const lines = name.text.split('\n');
+                names.set(key, {
+                    ...name,
+                    width: Math.max(...lines.map((line) => ctx.measureText(line).width)) + 12,
+                    height: lines.length * ((name.size ?? 11) + 2) + 6,
+                });
+            }
+            else
+                names.set(key, undefined);
+        }
+        return names.get(key);
+    }
+    const roomFont = ({ weight = 600, size = 11 }) => `${weight} ${size}px system-ui`;
+    /** Draws the rooms the host chose, fading each in and out. */
+    function drawRooms(rooms, drawing, lifts) {
+        const now = performance.now();
+        const step = Math.min(48, now - painted) / FADE;
+        painted = now;
+        const before = alphas;
+        alphas = new Map();
+        const taken = lifts.map(([x, y]) => ({ x0: x - 14, y0: y - 14, x1: x + 14, y1: y + 14 }));
+        for (const { label, point } of journey?.stops ?? []) {
+            const [x, y] = project(point);
+            const reach = label.length > 1 ? 34 : 13;
+            taken.push({ x0: x - reach, y0: y - 13, x1: x + reach, y1: y + 13 });
+        }
+        if (selected) {
+            const [x, y] = project(anchor());
+            taken.push({ x0: x - 36, y0: y - 14, x1: x + 36, y1: y + 14 });
+        }
+        const seen = [];
+        for (const [id, px, py, pz] of drawing.labels) {
+            if (id === selected?.number)
+                continue;
+            const name = named(rooms, id);
+            if (!name)
+                continue;
+            const point = [px / 1000, py / 1000, pz / 1000];
+            const [x, y] = project(point);
+            if (x < 15 || x > w - 15 || y < 8 || y > h - 8)
+                continue;
+            if (journey && !distances.has(id))
+                distances.set(id, distanceFromJourney(journey, point));
+            seen.push({ ...name, id, x, y, point, shown: before.has(level + '/' + id), fromRoute: distances.get(id) });
+        }
+        const kept = new Set(rooms.choose(seen, camera.zoom, taken));
+        let fading = false;
+        seen.forEach((label, i) => {
+            const { id, x, y, width, height, point } = label;
+            const key = level + '/' + id;
+            const alpha = Math.max(0, Math.min(1, (before.get(key) ?? 0) + (kept.has(i) ? step : -step)));
+            if (alpha !== (kept.has(i) ? 1 : 0))
+                fading = true;
+            if (kept.has(i))
+                hits.push({ x, y, text: id, point, reach: [width / 2 + 4, height / 2 + 4] });
+            if (!alpha)
+                return;
+            alphas.set(key, alpha);
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = options.labelColor?.(level, id) ?? 'rgba(255,255,255,.88)';
+            ctx.beginPath();
+            ctx.roundRect(x - width / 2, y - height / 2, width, height, 6);
+            ctx.fill();
+            ctx.font = roomFont(label);
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = '#203f49';
+            const lines = label.text.split('\n');
+            lines.forEach((line, n) => ctx.fillText(line, x, y + (n - (lines.length - 1) / 2) * ((label.size ?? 11) + 2)));
+        });
+        ctx.globalAlpha = 1;
+        if (camera.zoom >= ROOMS_FROM) {
+            const reach = Math.min(44, 2.2 * camera.zoom);
+            for (const { id, x, y, point } of seen)
+                hits.push({ x, y, text: id, point, reach: [reach, reach], middle: true });
+        }
+        if (fading)
+            change();
+    }
+    /** A label under the pointer, or else the room whose middle is nearest to it. */
+    function hitAt(x, y) {
+        const near = hits.filter((t) => {
+            const [across, down] = t.reach ?? [shown ? 32 : 45, 14];
+            return Math.abs(t.x - x) < across && Math.abs(t.y - y) < down;
+        });
+        const away = (t) => Math.hypot(t.x - x, t.y - y);
+        return near.find((t) => !t.middle) ?? near.sort((a, b) => away(a) - away(b))[0];
     }
     function liftButtons(floor) {
         liftLayer.replaceChildren();
@@ -128,7 +230,9 @@ export function createIndoorScene(host, options) {
             button.classList.toggle('below', b < 60);
             liftPositions.push([a, b]);
         }
-        if (!shown || camera.zoom >= Math.min(7, Math.min(w, h) / 80)) {
+        if (shown && active && options.roomLabels)
+            drawRooms(options.roomLabels, active, liftPositions);
+        else if (!shown || camera.zoom >= Math.min(7, Math.min(w, h) / 80)) {
             for (const [n, x, y, z] of current.labels) {
                 const point = [x / 1000, y / 1000, z / 1000];
                 const [a, b] = project(point);
@@ -305,6 +409,7 @@ export function createIndoorScene(host, options) {
     }
     function focusJourney() {
         journey = route ? floorJourney(route, level, projection) : undefined;
+        distances = new Map();
         if (!shell || !journey) {
             change();
             return;
@@ -434,7 +539,7 @@ export function createIndoorScene(host, options) {
     function click(e) {
         if (Math.hypot(down[0] - e.clientX, down[1] - e.clientY) > 5)
             return;
-        const hit = hits.find((t) => Math.abs(t.x - e.offsetX) < (shown ? 32 : 45) && Math.abs(t.y - e.offsetY) < 14);
+        const hit = hitAt(e.offsetX, e.offsetY);
         if (hit && shown)
             select(hit.text);
         if (shown)
@@ -449,7 +554,7 @@ export function createIndoorScene(host, options) {
         }
     }
     function pointer(e) {
-        const on = hits.some((t) => Math.abs(t.x - e.offsetX) < (shown ? 32 : 45) && Math.abs(t.y - e.offsetY) < 14);
+        const on = !!hitAt(e.offsetX, e.offsetY);
         if (on !== hovered) {
             canvas.style.cursor = on ? 'pointer' : 'grab';
             hovered = on;

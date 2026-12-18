@@ -15,7 +15,7 @@ export function createIndoorVisitor(options) {
         directory,
         floors,
         selectIndoorJourney,
-        mount(host, notify, select, onFloor, onOutline) {
+        mount(host, notify, select, onFloor, onOutline, roomLabels) {
             let floor = options.initial;
             function visitBuilding(id) {
                 if (options.buildingFloor)
@@ -25,7 +25,7 @@ export function createIndoorVisitor(options) {
                 const selected = directory.pick(number, floor);
                 if (selected)
                     select(selected);
-            }, visitBuilding, 'docked', onOutline);
+            }, visitBuilding, 'docked', onOutline, roomLabels);
             const style = document.createElement('style');
             if (options.style) {
                 style.textContent = options.style;

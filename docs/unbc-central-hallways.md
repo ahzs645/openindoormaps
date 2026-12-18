@@ -43,6 +43,11 @@ function that returns a walk on the outdoor graph. `campus.selectIndoorJourney`
 compares valid combinations. PGMaps currently offers this in walking mode
 only. The proposed matches and trail links still need field review.
 
+`campus.mount` takes the host's own room names as its last argument
+(GeoToolkit's `IndoorRoomLabels`). PGMaps ranks rooms there, so a change to
+which rooms are named needs no new visitor. Without it the visitor shows
+room numbers, as the standalone site does.
+
 The embedded visitor also exposes GeoToolkit's `campus.renderIndoorGuide`.
 PGMaps supplies the schematic data for the two UNBC guide sheets. Printed
 keys open an indoor destination only through a separate directory lookup.

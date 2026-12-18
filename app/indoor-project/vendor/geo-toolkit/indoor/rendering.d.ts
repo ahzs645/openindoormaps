@@ -6,6 +6,42 @@ type Marker = {
     y: number;
     z: number;
 };
+/** What a room's label says, and how it is written. */
+export interface IndoorRoomName {
+    /** One line, or more split at a line break. */
+    text: string;
+    /** CSS pixels, 11 unless given. */
+    size?: number;
+    weight?: number;
+}
+export interface IndoorBox {
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+}
+/** A room label on screen: its middle and its size, in CSS pixels. */
+export type IndoorLabelCandidate<T extends IndoorRoomName = IndoorRoomName> = T & {
+    id: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    /** It was on the last frame. */
+    shown: boolean;
+    /** Metres from the walk on this floor, while there is one. */
+    fromRoute?: number;
+};
+/** A host's own names for rooms, and its choice of which to show. */
+export interface IndoorRoomLabels<F extends string, T extends IndoorRoomName = IndoorRoomName> {
+    /** Undefined leaves a room without a label, and not selectable on the map. */
+    name(floor: F, id: string): T | undefined;
+    /**
+     * Positions in `labels` to draw, given the pixels a metre takes and the boxes already in use.
+     * It runs on every frame. The chosen room is drawn regardless.
+     */
+    choose(labels: readonly IndoorLabelCandidate<T>[], scale: number, taken: readonly IndoorBox[]): readonly number[];
+}
 export interface IndoorSceneOptions<F extends string> {
     initial: F;
     /** Null requests the shell. Positions of annotations and labels use millimetres. */
@@ -26,6 +62,8 @@ export interface IndoorSceneOptions<F extends string> {
     onBuilding: (id: string) => void;
     onOutline?: (drawing: IndoorDrawing) => void;
     labelColor?: (floor: F, label: string) => string | undefined;
+    /** Without these, every room number that fits is drawn once the map is close enough. */
+    roomLabels?: IndoorRoomLabels<F>;
     layout?: 'overlay' | 'docked';
     labels?: {
         plan: string;

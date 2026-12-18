@@ -2,7 +2,7 @@ import type { IndoorProfile } from './accessibility.js';
 import type { IndoorDirectory, IndoorPlace } from './directory.js';
 import type { IndoorDrawing } from './geometry.js';
 import { type IndoorProjection, type IndoorRouteShape } from './floors.js';
-import type { IndoorSceneStatus, createIndoorScene } from './rendering.js';
+import type { IndoorRoomLabels, IndoorSceneStatus, createIndoorScene } from './rendering.js';
 import { selectIndoorJourney } from './journey.js';
 export interface IndoorDirections {
     path: IndoorRouteShape;
@@ -21,7 +21,7 @@ export interface IndoorVisitorOptions<F extends string> {
     projection: IndoorProjection<F>;
     label: (place: IndoorPlace<F>) => string;
     buildingFloor?: (building: string, current: F) => F;
-    createView: (host: HTMLElement, initial: F, notify: (status: IndoorSceneStatus) => void, select: (number: string) => void, onBuilding: (id: string) => void, layout: 'docked', onOutline?: (drawing: IndoorDrawing) => void) => ReturnType<typeof createIndoorScene<F>>;
+    createView: (host: HTMLElement, initial: F, notify: (status: IndoorSceneStatus) => void, select: (number: string) => void, onBuilding: (id: string) => void, layout: 'docked', onOutline?: (drawing: IndoorDrawing) => void, roomLabels?: IndoorRoomLabels<F>) => ReturnType<typeof createIndoorScene<F>>;
     directions: (from: string, to: string, mode: IndoorProfile, signal: AbortSignal) => Promise<IndoorDirections>;
     /** Trusted stylesheet provided by the embedding application. */
     style?: string;
@@ -31,7 +31,7 @@ export declare function createIndoorVisitor<F extends string>(options: IndoorVis
     directory: IndoorDirectory<IndoorPlace<F>>;
     floors: readonly F[];
     selectIndoorJourney: typeof selectIndoorJourney;
-    mount(host: HTMLElement, notify: (status: IndoorSceneStatus) => void, select: (place: IndoorPlace<F>) => void, onFloor: (floor: F) => void, onOutline?: (drawing: IndoorDrawing) => void): {
+    mount(host: HTMLElement, notify: (status: IndoorSceneStatus) => void, select: (place: IndoorPlace<F>) => void, onFloor: (floor: F) => void, onOutline?: (drawing: IndoorDrawing) => void, roomLabels?: IndoorRoomLabels<F>): {
         setFloor: (next: F) => void;
         setPlan: (value: boolean) => void;
         setSteps: (value: boolean) => void;

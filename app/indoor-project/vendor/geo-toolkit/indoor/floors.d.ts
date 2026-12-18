@@ -20,4 +20,6 @@ export declare function floorJourney<F extends string>(path: IndoorRouteShape, f
         point: IndoorPoint;
     }[];
 };
+/** Metres on plan from a point to the walk shown on a floor, or undefined when none of it is there. */
+export declare function distanceFromJourney({ segments, stops }: Pick<ReturnType<typeof floorJourney>, 'segments' | 'stops'>, [x, , z]: Readonly<IndoorPoint>): number | undefined;
 export declare function indoorOverview<F extends string>(path: IndoorRouteShape, { floorOf, project }: IndoorProjection<F>): [number, number][];

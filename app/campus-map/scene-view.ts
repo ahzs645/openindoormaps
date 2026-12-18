@@ -1,5 +1,6 @@
 import {
   createIndoorScene,
+  type IndoorRoomLabels,
   type IndoorSceneStatus,
 } from "../indoor-project/vendor/geo-toolkit/indoor/rendering.js";
 import type { CampusFloor } from "../indoor-project/campus-link";
@@ -76,6 +77,7 @@ export function createCampusView(
   onBuilding: (id: string) => void,
   layout: "overlay" | "docked" = "overlay",
   onOutline?: (drawing: SceneData) => void,
+  roomLabels?: IndoorRoomLabels<CampusFloor>,
 ) {
   return createIndoorScene<CampusFloor>(host, {
     initial,
@@ -87,6 +89,7 @@ export function createCampusView(
     floors: info.floors,
     projection,
     loadDrawing: drawings.loadDrawing,
+    roomLabels,
     labelColor: (floor, text) => labelColors.get(floor + "/" + text),
     labels: { scene: "3D campus map", plan: "Simple 2D campus map" },
     bearing: { landscape: -1.19, portrait: -0.16 },
