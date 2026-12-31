@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Modified from OpenIndoorMaps scene-data. No bundled drawings or floor registry.
+import { blockBounds } from '../geometry.js';
 import { createIndoorDirectory } from '../directory.js';
 export function openIndoorMapsDirectory(places, labels, targets, rank) {
     if (labels.length !== places.length)
@@ -53,5 +56,5 @@ export function decodeOpenIndoorDrawing(bytes) {
             typeof label[0] !== 'string' ||
             !label.slice(1).every((n) => Number.isFinite(n))))
         throw new Error('Invalid campus labels');
-    return { positions, colors, indices, common, solidEnd, labels };
+    return { positions, colors, indices, bounds: blockBounds(positions, indices), common, solidEnd, labels };
 }

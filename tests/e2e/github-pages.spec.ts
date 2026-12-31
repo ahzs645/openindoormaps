@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { generateFloorOpeningFixture } from "../fixtures/indoor-floor-opening";
 import { readIndoorProject } from "../../app/indoor-project/package";
+import campusPlaces from "../../app/campus-map/scene/places.json" with { type: "json" };
 import west from "../../app/campus-map/west-entrance.json" with { type: "json" };
 
 async function changeCampusFloor(page: Page, name: string) {
@@ -275,6 +276,368 @@ async function observeCampusLabels(page: Page) {
     );
   return labels;
 }
+
+function campusTrip(from: string, to: string) {
+  const place = (number: string) =>
+    campusPlaces.find((p) => p.number === number)!.key;
+  return new URLSearchParams({
+    from: place(from),
+    to: place(to),
+    profile: "walk",
+  });
+}
+
+test("A cross-campus trip stays clear of the directions panel on resize and floor changes", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const labels = await observeCampusLabels(page);
+  const files: string[] = [];
+  page.on("request", (request) => {
+    const name = new URL(request.url()).pathname.split("/").at(-1)!;
+    if (name.endsWith(".bin")) files.push(name.split("-")[0]);
+  });
+  const trip = campusTrip("03-002", "10-4000");
+  await page.goto(base + "#/projects/campus/3d?" + trip);
+  const view = page.locator(".scene-viewport");
+  await expect(view).toHaveAttribute("data-layer", "interior", {
+    timeout: 30_000,
+  });
+  await expect
+    .poll(async () => {
+      const points = await labels();
+      return ["A", "To 4"].every(
+        (id) => points[id]?.[0] > 400 && points[id][0] < 1240,
+      );
+    })
+    .toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const handle = page.getByRole("button", { name: "Resize map panel" });
+  // Crossing the desktop breakpoint starts with a collapsed drawer.
+  await handle.click();
+  await expect
+    .poll(async () => {
+      const points = await labels();
+      const bottom = (await handle.boundingBox())?.y ?? 0;
+      return (
+        bottom > 330 &&
+        bottom < 380 &&
+        ["A", "To 4"].every(
+          (id) => points[id]?.[1] > 125 && points[id][1] + 14 < bottom,
+        )
+      );
+    })
+    .toBe(true);
+  await page
+    .getByRole("button", { name: "Collapse map panel" })
+    .click({ position: { x: 45, y: 185 } });
+  await changeCampusFloor(page, "Floor 4");
+  await expect
+    .poll(async () => Object.keys(await labels()), { timeout: 30_000 })
+    .toEqual(expect.arrayContaining(["From 1", "B"]));
+  // Near the campus boundary the lift symbol and route projection differ
+  // by about 7 mm. Keep the actual transfer above the line on arrival.
+  const transfer = view.locator(".scene-lift.scene-transfer");
+  await expect(transfer).toHaveAccessibleName("Lift 10 West");
+  await expect(transfer).toBeVisible();
+  await changeCampusFloor(page, "Floor 1");
+  await expect
+    .poll(async () => Object.keys(await labels()))
+    .toEqual(expect.arrayContaining(["A", "To 4"]));
+  // The wide zoom needed for a long route must not override Fit campus.
+  await page.getByRole("button", { name: "Fit campus" }).click();
+  await expect(view).toHaveAttribute("data-layer", "outline");
+  await expect(page.getByTestId("route-summary")).toContainText("446.6 m");
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect
+    .poll(async () => Object.keys(await labels()))
+    .toEqual(expect.arrayContaining(["A", "To 4"]));
+  expect(files).toEqual(["campus", "1", "4"]);
+});
+
+test.describe("Campus map gestures", () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    contextOptions: { reducedMotion: "reduce" },
+  });
+
+  async function gestures(page: Page) {
+    const session = await page.context().newCDPSession(page);
+    return async (
+      type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel",
+      points: [number, number][] = [],
+    ) => {
+      await session.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: points.map(([x, y], i) => ({ x, y, id: i + 1 })),
+      });
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+    };
+  }
+
+  test("A short final leg keeps the lift, destination and room number separate", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const labels = await observeCampusLabels(page);
+    const trip = campusTrip("08-155", "03-1032");
+    await page.goto(base + "#/projects/campus/3d?" + trip);
+    await expect(page.getByTestId("route-summary")).toContainText("329.4 m", {
+      timeout: 30_000,
+    });
+    await page
+      .getByRole("button", { name: "Collapse map panel" })
+      .click({ position: { x: 45, y: 185 } });
+    await changeCampusFloor(page, "Floor 2");
+    await expect
+      .poll(async () => Object.keys(await labels()), { timeout: 30_000 })
+      .toEqual(expect.arrayContaining(["From 1", "B", "03-1032"]));
+    const lift = page.locator(".scene-lift.scene-transfer");
+    await lift.click();
+    await expect(lift.locator("span")).toBeVisible();
+    await lift.press("Escape");
+    await page.getByRole("button", { name: "Resize map panel" }).click();
+    await expect.poll(async () => (await labels()).B[1]).toBeLessThan(320);
+    const drawn = await labels();
+    const button = (await lift.boundingBox())!;
+    expect(drawn["From 1"][1] + 10).toBeLessThan(button.y);
+    expect(drawn.B[1] - 12).toBeGreaterThan(button.y + button.height);
+    expect(drawn["03-1032"][1] - 10).toBeGreaterThan(drawn.B[1] + 12);
+  });
+
+  test("A moving pinch and a cancelled tilted drag keep the route attached to the floor", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const touch = await gestures(page);
+    const labels = await observeCampusLabels(page);
+    const trip = campusTrip("08-155", "10-1060");
+    await page.goto(base + "#/projects/campus/plan?" + trip);
+    const floor = page.locator(".scene-viewport canvas[aria-label]");
+    await expect(page.getByTestId("route-summary")).toContainText("30.1 m", {
+      timeout: 30_000,
+    });
+    await expect
+      .poll(async () => Object.keys(await labels()), { timeout: 30_000 })
+      .toEqual(expect.arrayContaining(["A", "B", "08-155", "10-1060"]));
+    const half = await labels();
+    // The route pins previously obscured the two endpoint numbers.
+    expect(half["08-155"][1] - half.A[1]).toBeGreaterThan(22);
+    expect(half.B[1] - half["10-1060"][1]).toBeGreaterThan(22);
+    await page
+      .getByRole("button", { name: "Collapse map panel" })
+      .click({ position: { x: 45, y: 185 } });
+    await expect
+      .poll(async () => (await labels()).A[1])
+      .toBeGreaterThan(half.A[1] + 100);
+    const start = await labels();
+    await touch("touchStart", [
+      [117, 300],
+      [217, 300],
+    ]);
+    await touch("touchMove", [
+      [131, 322],
+      [251, 322],
+    ]);
+    await touch("touchEnd");
+    const zoomed = await labels();
+    for (const id of ["A", "B"]) {
+      expect(zoomed[id][0]).toBeCloseTo(191 + (start[id][0] - 167) * 1.2, 1);
+      expect(zoomed[id][1]).toBeCloseTo(322 + (start[id][1] - 300) * 1.2, 1);
+    }
+
+    await page.getByRole("link", { name: "3D map", exact: true }).click();
+    await expect(floor).toHaveAttribute("aria-label", "3D campus map");
+    await expect
+      .poll(async () => (await labels()).A[1])
+      .toBeLessThan(zoomed.A[1] - 10);
+    const tilted = await labels();
+    await touch("touchStart", [[174, 337]]);
+    await touch("touchMove", [[187, 361]]);
+    await touch("touchMove", [[191, 367]]);
+    expect(await floor.evaluate((el) => el.style.transform)).toContain(
+      "translate3d",
+    );
+    // An embedding page may have no outer container to clip the preview.
+    const overflow = await page
+      .locator(".scene-viewport")
+      .evaluate((view) => [
+        view.scrollWidth - view.clientWidth,
+        view.scrollHeight - view.clientHeight,
+      ]);
+    expect(overflow).toEqual([0, 0]);
+    const moved = await labels();
+    await touch("touchCancel");
+    expect(await floor.evaluate((el) => el.style.transform)).toBe("");
+    const released = await labels();
+    for (const id of ["A", "B"]) {
+      expect(moved[id][0]).toBeCloseTo(tilted[id][0] + 17, 1);
+      expect(moved[id][1]).toBeCloseTo(tilted[id][1] + 30, 1);
+      expect(released[id][0]).toBeCloseTo(moved[id][0], 2);
+      expect(released[id][1]).toBeCloseTo(moved[id][1], 2);
+    }
+    // Raising the sheet shifts the map up, keeping the user's zoom and pan.
+    await page.getByRole("button", { name: "Resize map panel" }).click();
+    await expect
+      .poll(async () => (await labels()).A[1])
+      .toBeLessThan(released.A[1] - 90);
+    const raised = await labels();
+    for (const id of ["A", "B"]) {
+      expect(raised[id][0]).toBeCloseTo(released[id][0], 2);
+    }
+    expect(raised.A[1] - raised.B[1]).toBeCloseTo(
+      released.A[1] - released.B[1],
+      2,
+    );
+  });
+
+  test("The detailed atlas anchors touch and wheel zoom through its final SVG redraw", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const touch = await gestures(page);
+    // An altered gzip timestamp leaves the content decompressible. The
+    // worker must still reject it before opening the sandbox and allow retry.
+    const damaged = await readFile(
+      new URL("../../app/campus-map/atlas.bin", import.meta.url),
+    );
+    damaged[4] ^= 1;
+    await page
+      .context()
+      .route("**/atlas-*.bin", (route) => route.fulfill({ body: damaged }), {
+        times: 1,
+      });
+    await page.goto(base + "#/projects/campus");
+    await expect(page.getByRole("alert")).toContainText(
+      "package could not be opened",
+      { timeout: 30_000 },
+    );
+    await expect(page.locator("iframe")).toHaveCount(0);
+    await page.getByRole("button", { name: "Try again" }).click();
+    const surface = page
+      .frameLocator('[title="UNBC central hallways and directions"]')
+      .locator("#surface");
+    const drawing = surface.locator(":scope > svg");
+    await expect(drawing).toBeVisible({ timeout: 45_000 });
+    const rect = (await surface.boundingBox())!;
+    const anchor = await drawing.evaluate((node) => {
+      const svg = node as SVGSVGElement;
+      const box = svg.parentElement!.getBoundingClientRect();
+      const p = new DOMPoint(box.left + 187, box.top + 189).matrixTransform(
+        svg.getScreenCTM()!.inverse(),
+      );
+      return [p.x, p.y];
+    });
+    await touch("touchStart", [
+      [rect.x + 137, rect.y + 189],
+      [rect.x + 237, rect.y + 189],
+    ]);
+    await touch("touchMove", [
+      [rect.x + 151, rect.y + 211],
+      [rect.x + 271, rect.y + 211],
+    ]);
+    await touch("touchEnd");
+    const result = await drawing.evaluate(async (node, [x, y]) => {
+      const svg = node as SVGSVGElement;
+      const space = svg.parentElement!;
+      const box = space.getBoundingClientRect();
+      const at = (p: DOMPoint) => {
+        const point = p.matrixTransform(svg.getScreenCTM()!);
+        return [point.x - box.left, point.y - box.top];
+      };
+      const pinch = at(new DOMPoint(x, y));
+      const clientX = box.left + 82,
+        clientY = box.top + 134;
+      const cursor = new DOMPoint(clientX, clientY).matrixTransform(
+        svg.getScreenCTM()!.inverse(),
+      );
+      const before = svg.getAttribute("viewBox");
+      for (let i = 0; i < 7; i++)
+        space.dispatchEvent(
+          new WheelEvent("wheel", {
+            clientX,
+            clientY,
+            deltaY: -12,
+            cancelable: true,
+          }),
+        );
+      const deferred = before === svg.getAttribute("viewBox");
+      await new Promise(requestAnimationFrame);
+      const preview = at(cursor);
+      const deadline = performance.now() + 3000;
+      while (
+        svg.getAttribute("viewBox") === before &&
+        performance.now() < deadline
+      )
+        await new Promise(requestAnimationFrame);
+      return {
+        pinch,
+        refreshed: svg.getAttribute("viewBox") !== before,
+        deferred,
+        preview,
+        final: at(cursor),
+        style: svg.style.transform,
+      };
+    }, anchor);
+    expect(result.pinch[0]).toBeCloseTo(211, 2);
+    expect(result.pinch[1]).toBeCloseTo(211, 2);
+    expect(result.deferred).toBe(true);
+    expect(result.refreshed).toBe(true);
+    for (const point of [result.preview, result.final]) {
+      expect(point[0]).toBeCloseTo(82, 2);
+      expect(point[1]).toBeCloseTo(134, 2);
+    }
+    expect(result.style).toBe("");
+
+    // A pan moves the map one for one while the distance scale stays put.
+    const pan = await drawing.evaluateHandle((node) => {
+      const svg = node as SVGSVGElement;
+      const { e, f } = svg.getScreenCTM()!;
+      const label = node.ownerDocument.querySelector("#distance")!.firstChild!;
+      return { svg, label, e, f };
+    });
+    await touch("touchStart", [[rect.x + 137, rect.y + 189]]);
+    await touch("touchMove", [[rect.x + 154, rect.y + 210]]);
+    await touch("touchEnd");
+    const shifted = await pan.evaluate(({ svg, label, e, f }) => {
+      const m = svg.getScreenCTM()!;
+      return { dx: m.e - e, dy: m.f - f, sameLabel: label.isConnected };
+    });
+    await pan.dispose();
+    expect(shifted.dx).toBeCloseTo(17, 2);
+    expect(shifted.dy).toBeCloseTo(21, 2);
+    expect(shifted.sameLabel).toBe(true);
+
+    // Reduced motion commits immediately. With animation enabled two quick
+    // presses accumulate from the destination, even before the first paint.
+    const scale = () =>
+      drawing.evaluate((node) => (node as SVGSVGElement).getScreenCTM()!.a);
+    const initial = await scale();
+    await drawing.evaluate((node) =>
+      node.ownerDocument.querySelector<HTMLButtonElement>("#zoomin")!.click(),
+    );
+    expect(await scale()).toBeCloseTo(initial * 1.5, 4);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const immediate = await drawing.evaluate((node) => {
+      const zoom =
+        node.ownerDocument.querySelector<HTMLButtonElement>("#zoomin")!;
+      zoom.click();
+      zoom.click();
+      return (node as SVGSVGElement).getScreenCTM()!.a;
+    });
+    expect(immediate).toBeCloseTo(initial * 1.5, 4);
+    await expect.poll(scale).toBeCloseTo(initial * 1.5 ** 3, 4);
+  });
+});
 
 test("Simple 2D switches between the detailed atlas and the coloured floor without losing a route", async ({
   page,

@@ -8,6 +8,7 @@ import {
 import { Link, useHref, useLocation } from "react-router-dom";
 import {
   ArrowLeft,
+  ArrowUpDown,
   ChevronDown,
   ChevronUp,
   Focus,
@@ -445,8 +446,14 @@ export default function CampusScenePage() {
                   ))}
                   <p>
                     Numbers on shared pathways mark locations. Raised colours
-                    show room use. Open fronts can still be passable. Tap ↑↓ for
-                    an elevator name. Check service at amber markers.
+                    show room use. Open fronts can still be passable. Tap{" "}
+                    <ArrowUpDown
+                      className="inline"
+                      size={13}
+                      role="img"
+                      aria-label="the up and down arrows"
+                    />{" "}
+                    for an elevator name. Check service at amber markers.
                   </p>
                 </div>
               </details>

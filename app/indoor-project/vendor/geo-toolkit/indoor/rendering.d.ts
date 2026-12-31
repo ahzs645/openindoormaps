@@ -61,6 +61,8 @@ export interface IndoorSceneOptions<F extends string> {
     onSelect: (label: string) => void;
     onBuilding: (id: string) => void;
     onOutline?: (drawing: IndoorDrawing) => void;
+    /** Room numbers to prioritize when placing the two ends of a trip. */
+    roomNumber?: (floor: F, key: string) => string | undefined;
     labelColor?: (floor: F, label: string) => string | undefined;
     /** Without these, every room number that fits is drawn once the map is close enough. */
     roomLabels?: IndoorRoomLabels<F>;
@@ -97,7 +99,7 @@ export declare function createIndoorScene<F extends string>(host: HTMLElement, o
     fit(): void;
     setFloor: (id: F) => void;
     zoom(factor: number): void;
-    tilt: (delta: number) => void;
+    tilt(delta: number): void;
     setSteps(value: boolean): void;
     /** Reads a trip's floors ahead and leaves the camera to `focusStep`. */
     follow(how?: IndoorGuide<F>): void;

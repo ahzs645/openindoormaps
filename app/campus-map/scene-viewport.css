@@ -1,4 +1,5 @@
 .scene-viewport,
+.scene-surface,
 .scene-viewport canvas {
   position: absolute;
   inset: 0;
@@ -14,6 +15,13 @@
 .scene-viewport canvas:active {
   cursor: grabbing;
 }
+.scene-viewport {
+  isolation: isolate;
+}
+/* Keep the overscan used during a drag inside the embedded map. */
+.scene-surface {
+  overflow: hidden;
+}
 /* The overlay canvas above the markers keeps directions legible. */
 .scene-lifts {
   position: absolute;
@@ -26,14 +34,14 @@
   top: 0;
   width: 28px;
   height: 28px;
-  padding: 0 2px 1px 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
   pointer-events: auto;
   border: 2px solid white;
   border-radius: 9px;
   color: white;
   background: #215476;
-  font: 700 16px/1 system-ui;
-  letter-spacing: -2px;
   box-shadow: 0 1px 4px #183a3738;
 }
 .scene-lifts .scene-lift:hover {
@@ -47,6 +55,9 @@
 .scene-lifts .scene-lift[hidden] {
   display: none;
 }
+.scene-lift svg {
+  display: block;
+}
 .scene-lift span {
   display: none;
   position: absolute;
@@ -58,7 +69,6 @@
   border-radius: 8px;
   padding: 7px;
   font: 600 12px/1.4 system-ui;
-  letter-spacing: normal;
 }
 .scene-lift.below span {
   top: 31px;
@@ -67,6 +77,9 @@
 .scene-lift[aria-expanded="true"] span {
   display: block;
 }
-.scene-lift[aria-expanded="true"] {
+.scene-lift.scene-transfer {
   z-index: 1;
+}
+.scene-lift[aria-expanded="true"] {
+  z-index: 2;
 }

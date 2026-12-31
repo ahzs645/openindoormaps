@@ -3,9 +3,11 @@ export interface IndoorRouteShape {
     nodes: readonly {
         levelId: number;
         pointFeet: IndoorPoint;
+        roomKey?: string;
     }[];
     edges: readonly {
         pointsFeet: IndoorPoint[];
+        kind?: string;
     }[];
 }
 export interface IndoorProjection<F extends string> {
@@ -16,6 +18,7 @@ export interface IndoorProjection<F extends string> {
 export declare function floorJourney<F extends string>(path: IndoorRouteShape, floor: F, { floorOf, project }: IndoorProjection<F>): {
     segments: IndoorPoint[][];
     stops: {
+        lift?: boolean | undefined;
         label: string;
         point: IndoorPoint;
     }[];

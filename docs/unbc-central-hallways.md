@@ -64,19 +64,28 @@ messages. The downloadable atlas continues to use its own generated planner.
 
 The standalone app includes compiled GeoToolkit modules for `local-scene`,
 `indoor` and `indoor/rendering` with the applicable licenses and notices.
-This lets a restored checkout build independently. To refresh from a sibling
-checkout and check the visitor, run the following from OpenIndoorMaps.
+A restored checkout builds independently. This revision uses GeoToolkit
+`cef98d1dcefab57b435b53bc3f99ab2248b1d80b` with the
+[map motion changes](../scripts/indoor/geo-toolkit-motion.patch). The patch
+contains the TypeScript sources for gesture handling, label placement and
+triangle culling. To reproduce the bundled modules from OpenIndoorMaps,
+build the patched sources in a temporary directory. The sibling checkout
+stays unchanged.
 
 ```sh
-(cd ../geo-toolkit && npm run build)
-node scripts/indoor/sync-local-scene.mjs ../geo-toolkit
+toolkit=$(mktemp -d)
+git -C ../geo-toolkit archive cef98d1dcefab57b435b53bc3f99ab2248b1d80b | tar -x -C "$toolkit"
+git -C "$toolkit" apply "$PWD/scripts/indoor/geo-toolkit-motion.patch"
+(cd "$toolkit" && npm ci && npm run build)
+node scripts/indoor/sync-local-scene.mjs "$toolkit"
 node --import tsx --test tests/unit/campus-*.test.ts
 npm run build:campus
 npm run build:pages
 ```
 
-Run the campus browser tests for both the standalone site and the PGMaps
-development page. [campus-toolkit.test.ts](../tests/unit/campus-toolkit.test.ts)
+For a newer toolkit revision, review the patch against the new renderer
+and remove it once the toolkit includes these changes. Run the campus
+browser tests for both the standalone site and the PGMaps development page. [campus-toolkit.test.ts](../tests/unit/campus-toolkit.test.ts)
 compares 7,257 public visitor responses with revision `b37dee6`, including
 route geometry, warnings and refusals. Inspect any differences before
 accepting an updated reference.
@@ -98,11 +107,12 @@ The trip is 30.1 m. **Step-by-step directions in 2D** opens the same endpoints
 and profile in the atlas. Check access in person.
 
 The first drawing is the campus outline. After it renders, a worker fetches,
-checks and decodes the selected floor in the background. The renderer prepares
-the graphics buffers offscreen. Zooming before completion leaves the outline
-visible until the floor is ready. One floor covers all its connected buildings,
-so panning between them needs no further download. The map retains two floor
-drawings and cancels stale downloads. Tap a floor to load it directly.
+checks and decodes the selected floor in the background. A hidden floor uploads
+offscreen once. A visible floor uploads on its first draw. Zooming before
+completion leaves the outline visible until the floor is ready. One drawing
+covers all connected buildings on a floor, so panning between them needs no
+further download. The map retains two floor drawings and cancels stale
+downloads. Tap a floor to load it directly.
 
 Building heights are schematic. Each simplified floor contains local triangles,
 colours and selected atlas labels. Public labels use existing atlas destinations.
@@ -144,6 +154,42 @@ At campus scale, each exposed 3.5 m band retains its source colour and
 darker side shading. The exporter works from the roof down. Each band
 extends only to the next level, retaining setbacks and courtyards. The
 heights are illustrative.
+
+### Camera motion and route labels
+
+In **Simple 2D** and **3D map**, drag to take over an animated move. Zoom,
+tilt and focus controls use short transitions and respect the browser’s reduced
+motion setting. A pinch in Simple 2D follows the moving midpoint. In 3D, two
+fingers still rotate the map. The camera frames a trip in the space left by
+the directions panel. Try **03-002 → 10-4000** on a phone. The first leg
+should show both **A** and **To 4** above the panel. Switch to Floor 4 and
+check **From 1** and **B**. After a manual pan or zoom, moving the panel
+preserves that view. In 3D, **Fit campus** returns to the outlines while
+retaining the directions. Zoom in again to show the line.
+
+The drawing worker bounds consecutive groups of 128 triangles. The renderer
+skips groups completely outside the view and preserves source order and
+theatre mode for the rest. During a drag or small zoom it can translate or
+scale the previous floor image while it covers every screen edge. It redraws
+at native resolution on release or cancellation. Labels, route pins and hit
+tests follow the displayed camera. A number that would cover the line can
+move to a nearby position with a short leader. Its floor anchor, the measured
+route vertices and the gaps between floors stay unchanged.
+On short trips, the camera makes room for both pins. For example, travel from
+**08-155** to **03-1032** and check Floor 2. The lift button, **From 1**,
+the **B** pin and the destination number should be separate.
+
+The detailed **2D map** checks and decompresses its package in a worker.
+Its zoom buttons and keyboard shortcuts ease over 250 ms, or move instantly
+with reduced motion enabled. It groups gesture updates by animation frame
+and refreshes the exact SVG view and labels on release, after 120 ms without
+input or during a large zoom. Panning at a fixed zoom leaves the distance
+scale unchanged. A floor, layer or route change cancels pending transforms.
+
+Run `npm run test:campus-drawings` for projection, motion and visibility
+checks. After `npm run build:pages`, run
+`npm run test:pages -- --grep 'Campus map gestures|cross-campus trip|UNBC west entrance'`
+for touch, wheel, route placement and stair/ramp checks in Chromium.
 
 ### Detailed atlas and simplified floor agreement
 
