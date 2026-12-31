@@ -462,6 +462,14 @@ test.describe("Campus map gestures", () => {
     expect(await floor.evaluate((el) => el.style.transform)).toContain(
       "translate3d",
     );
+    // An embedding page may have no outer container to clip the preview.
+    const overflow = await page
+      .locator(".scene-viewport")
+      .evaluate((view) => [
+        view.scrollWidth - view.clientWidth,
+        view.scrollHeight - view.clientHeight,
+      ]);
+    expect(overflow).toEqual([0, 0]);
     const moved = await labels();
     await touch("touchCancel");
     expect(await floor.evaluate((el) => el.style.transform)).toBe("");

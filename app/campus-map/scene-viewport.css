@@ -18,6 +18,10 @@
 .scene-viewport {
   isolation: isolate;
 }
+/* Keep the overscan used during a drag inside the embedded map. */
+.scene-surface {
+  overflow: hidden;
+}
 /* The overlay canvas above the markers keeps directions legible. */
 .scene-lifts {
   position: absolute;
