@@ -1,3 +1,4 @@
+import { escapeXml } from '../internal/xml.js';
 const colors = {
     ink: '#262327',
     white: '#ffffff',
@@ -19,16 +20,13 @@ const styles = {
     arrow: 'fill="#7da398"',
     direction: 'fill="none" stroke="#7da398" stroke-width=".7"',
 };
-function xml(value) {
-    return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
 function num(n) {
     if (!Number.isFinite(n))
         throw new RangeError('Invalid guide coordinate');
     return Math.round(n * 1000) / 1000;
 }
 function label(x, y, value, size, fill, weight = 400, anchor = 'start', angle = 0) {
-    return `<text x="${num(x)}" y="${num(y)}" font-size="${num(size)}" font-weight="${weight}" text-anchor="${anchor}" fill="${fill}"${angle ? ` transform="rotate(${num(angle)} ${num(x)} ${num(y)})"` : ''}>${xml(value)}</text>`;
+    return `<text x="${num(x)}" y="${num(y)}" font-size="${num(size)}" font-weight="${weight}" text-anchor="${anchor}" fill="${fill}"${angle ? ` transform="rotate(${num(angle)} ${num(x)} ${num(y)})"` : ''}>${escapeXml(value)}</text>`;
 }
 function symbol(kind, [x, y], size) {
     const square = '<rect x="-5" y="-5" width="10" height="10" rx=".7"/>';
@@ -71,12 +69,12 @@ export function renderIndoorGuide(sheet, options = {}) {
             throw new Error('Unknown guide feature');
         if (!interactive)
             return content;
-        const title = xml(entry.code + ' · ' + entry.lines.join(' '));
-        return `<g data-guide-id="${xml(id)}" cursor="pointer"${tab ? ` tabindex="0" role="button" aria-label="${title}" aria-pressed="${selected === id}"` : ''}><title>${title}</title>${content}</g>`;
+        const title = escapeXml(entry.code + ' · ' + entry.lines.join(' '));
+        return `<g data-guide-id="${escapeXml(id)}" cursor="pointer"${tab ? ` tabindex="0" role="button" aria-label="${title}" aria-pressed="${selected === id}"` : ''}><title>${title}</title>${content}</g>`;
     }
     const out = [
         `<svg xmlns="http://www.w3.org/2000/svg" width="${num(box[2])}pt" height="${num(box[3])}pt" viewBox="${box.map(num).join(' ')}" font-family="Arial, Helvetica, sans-serif" stroke-linejoin="round">`,
-        `<title>${xml(sheet.title.join(' '))}</title>`,
+        `<title>${escapeXml(sheet.title.join(' '))}</title>`,
     ];
     // A second viewport clips paths outside the sheet even in a wider preview.
     out.push(`<svg x="${num(box[0])}" y="${num(box[1])}" width="${num(box[2])}" height="${num(box[3])}" viewBox="${box.map(num).join(' ')}" overflow="hidden">`);

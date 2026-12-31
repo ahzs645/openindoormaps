@@ -41,6 +41,43 @@ export function createLocalMesh({ positions, colors, indices }) {
         },
     };
 }
+/** A registered grid with immutable source measurements and one drawable mesh.
+ * Target heights are absolute local Y coordinates, in vertex order. */
+export function createLocalSurface(data, heights) {
+    if (heights && (heights.length * 3 !== data.positions.length || !heights.every(Number.isFinite)))
+        throw new RangeError('Expected one finite target elevation per vertex.');
+    const mesh = createLocalMesh({ ...data, positions: data.positions.slice(), colors: data.colors.slice() });
+    const geometry = mesh.object.geometry;
+    const xyz = geometry.getAttribute('position');
+    const rgb = geometry.getAttribute('color');
+    let lastHeight = 0, lastTint = 0, lastColors = data.colors;
+    /** Interpolate geometry and display colours independently. Keep inputs immutable. */
+    function seek(progress, colors = data.colors, tint = progress) {
+        if (colors.length !== data.colors.length || !Number.isFinite(progress) || !Number.isFinite(tint))
+            throw new RangeError('Expected a finite fraction and one RGB triple per vertex.');
+        const t = THREE.MathUtils.clamp(progress, 0, 1);
+        const mix = THREE.MathUtils.clamp(tint, 0, 1);
+        if (heights && t !== lastHeight) {
+            for (let i = 0; i < heights.length; i++) {
+                const k = 3 * i + 1;
+                xyz.array[k] = data.positions[k] + (heights[i] - data.positions[k]) * t;
+            }
+            lastHeight = t;
+            xyz.needsUpdate = true;
+            // Let picking recompute bounds after a move, even when the grid contracts.
+            geometry.boundingBox = null;
+            geometry.boundingSphere = null;
+        }
+        if (colors !== lastColors || mix !== lastTint) {
+            for (let i = 0; i < colors.length; i++)
+                rgb.array[i] = Math.round(data.colors[i] + (colors[i] - data.colors[i]) * mix);
+            rgb.needsUpdate = true;
+            lastTint = mix;
+            lastColors = colors;
+        }
+    }
+    return { ...mesh, seek };
+}
 /** Fit actual projected vertices. An oblique building can occupy much less than its axis-aligned box. */
 export function localFitZoom(geometry, camera, frame) {
     const vertices = geometry.getAttribute('position');
@@ -54,6 +91,22 @@ export function localFitZoom(geometry, camera, frame) {
     const size = bounds.getSize(point);
     const zoom = Math.min(frame.width / size.x, frame.height / size.y);
     return Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+}
+/** Seek in either direction without restarting an animation or moving either endpoint. */
+export function interpolateLocalView(from, to, progress) {
+    if (!Number.isFinite(progress) || !(from.zoom > 0 && to.zoom > 0))
+        throw new RangeError('Invalid view transition.');
+    const t = THREE.MathUtils.clamp(progress, 0, 1);
+    const mix = (a, b) => a + (b - a) * t;
+    const turn = to.azimuth - from.azimuth;
+    return {
+        target: from.target.clone().lerp(to.target, t),
+        zoom: from.zoom * (to.zoom / from.zoom) ** t,
+        tilt: mix(from.tilt, to.tilt),
+        azimuth: from.azimuth + Math.atan2(Math.sin(turn), Math.cos(turn)) * t,
+        cx: mix(from.cx, to.cx),
+        cy: mix(from.cy, to.cy),
+    };
 }
 /** The azimuth that puts a direction across the ground at the top of the screen. */
 export const facing = (x, z) => Math.atan2(-x, -z);
@@ -153,6 +206,16 @@ export function createLocalScene({ label, input, onChange, near = 0.1, far = 100
         controls,
         focus,
         move,
+        /** Seek along a path of local views. Integer positions land on the supplied stops. */
+        seek(views, progress) {
+            if (!views.length || !Number.isFinite(progress))
+                throw new RangeError('Expected a local view and finite progress.');
+            const t = THREE.MathUtils.clamp(progress, 0, views.length - 1);
+            const i = Math.floor(t);
+            const next = interpolateLocalView(views[i], views[Math.min(i + 1, views.length - 1)], t - i);
+            camera.setViewOffset(width, height, width / 2 - next.cx, height / 2 - next.cy, width, height);
+            move(next, 0);
+        },
         resize(w, h, pixelRatio = 1) {
             if (!(w > 0 && h > 0 && pixelRatio > 0))
                 return;
@@ -197,6 +260,26 @@ export function createLocalScene({ label, input, onChange, near = 0.1, far = 100
         },
         render(view = camera) {
             renderer.render(scene, view);
+        },
+        /** Two passes with identical framing. Scissoring only affects the pixels drawn. */
+        renderComparison(percent, prepare) {
+            const split = Math.round((width * THREE.MathUtils.clamp(percent, 0, 100)) / 100);
+            renderer.setScissorTest(true);
+            try {
+                if (split > 0) {
+                    prepare('left');
+                    renderer.setScissor(0, 0, split, height);
+                    renderer.render(scene, camera);
+                }
+                if (split < width) {
+                    prepare('right');
+                    renderer.setScissor(split, 0, width - split, height);
+                    renderer.render(scene, camera);
+                }
+            }
+            finally {
+                renderer.setScissorTest(false);
+            }
         },
         /** Upload a new mesh before the first visible frame. */
         warm() {

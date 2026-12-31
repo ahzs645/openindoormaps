@@ -89,10 +89,17 @@ export interface IndoorGuide<F extends string = string> {
     floor?: F;
     /** Milliseconds the camera takes; 0 for a reader who prefers less motion. */
     ms?: number;
+    /** The direction to put at the top instead of the way the step goes, as in `setBearing`. */
+    bearing?: number;
 }
 export declare function createIndoorScene<F extends string>(host: HTMLElement, options: IndoorSceneOptions<F>): {
     setSheetHeight(height: number): void;
     setPlan(value: boolean): void;
+    /**
+     * Puts a direction at the top of the view, in degrees clockwise from the top of the drawing, such as the way
+     * somebody at a fixed screen faces. Left out, the drawing's own. Called again, it undoes a visitor's turning.
+     */
+    setBearing(value?: number): void;
     focusPlace(number: string, coordinates: number[]): void;
     focusBuilding(id: string): void;
     focusStep(value?: Step, how?: IndoorGuide<F>): void;

@@ -7,6 +7,4 @@ export declare function openIndoorMapsDirectory<F extends string>(places: readon
     key: string;
 }[], rank?: (query: string, limit: number) => readonly string[]): import("../directory.js").IndoorDirectory<IndoorPlace<F>>;
 export declare function projectOpenIndoorPoint(p: number[], transform: number[][], datumFeet: number, clearanceMetres?: number): IndoorPoint;
-export declare function decodeOpenIndoorDrawing(bytes: Uint8Array): IndoorDrawing & {
-    bounds: Float32Array;
-};
+export declare function decodeOpenIndoorDrawing(bytes: Uint8Array): IndoorDrawing;

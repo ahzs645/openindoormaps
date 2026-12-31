@@ -43,9 +43,21 @@ export function createIndoorVisitor(options) {
                 floor = next;
                 onFloor(next);
             }
+            /** With a guide the camera travels to the step, facing the way it goes. */
+            function shown(path, steps) {
+                return (index, guide) => {
+                    const step = index === undefined ? undefined : steps[index];
+                    view.follow(step && guide);
+                    view.setRoute(path);
+                    setFloor((step && guide?.floor) ?? projection.floorOf(step?.levelId ?? path.nodes[0].levelId));
+                    if (step)
+                        view.focusStep(step, guide);
+                };
+            }
             return {
                 setFloor,
                 setPlan: view.setPlan,
+                setBearing: view.setBearing,
                 setSteps: view.setSteps,
                 zoom: view.zoom,
                 tilt: view.tilt,
@@ -59,6 +71,12 @@ export function createIndoorVisitor(options) {
                     const p = place(key);
                     setFloor(p.floor);
                     view.focusPlace(options.label(p), p.local);
+                },
+                /** Shows a walk that was worked out elsewhere, such as one under rules the visitor does not know. */
+                drawRoute(path, steps) {
+                    if (!path.nodes.length || path.nodes.length !== path.edges.length + 1)
+                        throw new Error('Invalid indoor route shape');
+                    return { show: shown(path, steps) };
                 },
                 clearRoute() {
                     view.follow(undefined);
@@ -77,15 +95,7 @@ export function createIndoorVisitor(options) {
                             message: s.message,
                             metres: walked(s.pointsFeet),
                         })),
-                        /** With a guide the camera travels to the step, facing the way it goes. */
-                        show(index, guide) {
-                            const step = index === undefined ? undefined : instructions[index];
-                            view.follow(step && guide);
-                            view.setRoute(path);
-                            setFloor((step && guide?.floor) ?? projection.floorOf(step?.levelId ?? path.nodes[0].levelId));
-                            if (step)
-                                view.focusStep(step, guide);
-                        },
+                        show: shown(path, instructions),
                     };
                 },
                 dispose() {

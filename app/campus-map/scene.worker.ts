@@ -38,7 +38,7 @@ globalThis.addEventListener(
           scene.indices.buffer,
           scene.colors.buffer,
           scene.positions.buffer,
-          scene.bounds.buffer,
+          ...(scene.bounds ? [scene.bounds.buffer] : []),
         ],
       });
     } catch {

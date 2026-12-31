@@ -65,17 +65,13 @@ messages. The downloadable atlas continues to use its own generated planner.
 The standalone app includes compiled GeoToolkit modules for `local-scene`,
 `indoor` and `indoor/rendering` with the applicable licenses and notices.
 A restored checkout builds independently. This revision uses GeoToolkit
-`cef98d1dcefab57b435b53bc3f99ab2248b1d80b` with the
-[map motion changes](../scripts/indoor/geo-toolkit-motion.patch). The patch
-contains the TypeScript sources for gesture handling, label placement and
-triangle culling. To reproduce the bundled modules from OpenIndoorMaps,
-build the patched sources in a temporary directory. The sibling checkout
-stays unchanged.
+`68b0489ec16d758825839c0ff543ce0b0bbdee8b`. To reproduce the bundled modules
+from OpenIndoorMaps, build that commit in a temporary directory. The sibling
+checkout stays unchanged.
 
 ```sh
 toolkit=$(mktemp -d)
-git -C ../geo-toolkit archive cef98d1dcefab57b435b53bc3f99ab2248b1d80b | tar -x -C "$toolkit"
-git -C "$toolkit" apply "$PWD/scripts/indoor/geo-toolkit-motion.patch"
+git -C ../geo-toolkit archive 68b0489ec16d758825839c0ff543ce0b0bbdee8b | tar -x -C "$toolkit"
 (cd "$toolkit" && npm ci && npm run build)
 node scripts/indoor/sync-local-scene.mjs "$toolkit"
 node --import tsx --test tests/unit/campus-*.test.ts
@@ -83,8 +79,8 @@ npm run build:campus
 npm run build:pages
 ```
 
-For a newer toolkit revision, review the patch against the new renderer
-and remove it once the toolkit includes these changes. Run the campus
+Change the engine in GeoToolkit, then sync it. When a new revision adds a
+module that these import, list it in the sync script. Run the campus
 browser tests for both the standalone site and the PGMaps development page. [campus-toolkit.test.ts](../tests/unit/campus-toolkit.test.ts)
 compares 7,257 public visitor responses with revision `b37dee6`, including
 route geometry, warnings and refusals. Inspect any differences before

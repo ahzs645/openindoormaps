@@ -8,6 +8,8 @@ import { sceneBuffer } from './scene-buffer.js';
 import { createMesh } from './scene-mesh.js';
 import { routeFrame, sceneMotion, topInset } from './scene-motion.js';
 import { overlapsRoute, placeStops } from './scene-route.js';
+/** Degrees clockwise from the top of the drawing, as the camera's side of its target. */
+const azimuthOf = (bearing) => (-bearing * Math.PI) / 180;
 const FADE = 160;
 /** A named room can be selected near its middle, label or not, from this many pixels to a metre. */
 const ROOMS_FROM = 5;
@@ -78,6 +80,7 @@ export function createIndoorScene(host, options) {
     let distances = new Map();
     let reveal = false;
     let plan = false;
+    let turned;
     let fitScale = 1;
     let hovered = false;
     const textWidths = new Map();
@@ -459,15 +462,31 @@ export function createIndoorScene(host, options) {
         viewport.focus(target, scale);
         ease(duration);
     }
+    const usable = () => ({
+        width: layout === 'overlay' && w >= 768 ? w - 374 : w,
+        height: layout === 'overlay' && w < 768 ? h - 246 : h,
+    });
+    /** The host supplies the orientation best suited to its drawing, or the one its visitor stands in. */
+    function ownAzimuth() {
+        if (turned !== undefined)
+            return azimuthOf(turned);
+        const { width, height } = usable();
+        return (width > height * 1.1 ? options.bearing?.landscape : options.bearing?.portrait) ?? 0;
+    }
+    /** Back to that orientation, after a walk or a visitor turned the view. A walk being followed is framed again. */
+    function turnBack() {
+        viewport.move({ target: controls.target.clone(), zoom: camera.zoom, tilt: controls.getPolarAngle(), azimuth: ownAzimuth() }, 0);
+        if (routeView === 'follow')
+            focusJourney(300);
+        else
+            ease(300);
+    }
     function fit(duration = 0) {
         if (!shell)
             return;
         routeView = undefined;
-        // The host supplies the orientation best suited to its drawing.
-        const width = layout === 'overlay' && w >= 768 ? w - 374 : w;
-        const height = layout === 'overlay' && w < 768 ? h - 246 : h;
-        const landscape = width > height * 1.1;
-        const angle = (landscape ? options.bearing?.landscape : options.bearing?.portrait) ?? 0;
+        const { width, height } = usable();
+        const angle = ownAzimuth();
         fitScale =
             viewport.frame(shell.object.geometry, {
                 width: Math.max(1, width - 68),
@@ -557,14 +576,16 @@ export function createIndoorScene(host, options) {
         framePath(points, false, duration);
     }
     /** Frames a step between the host's cards, the way it goes pointing up the screen. */
-    function follow(value, { plan: above, top = 0, bottom = 0, ms = 600 }) {
+    function follow(value, { plan: above, top = 0, bottom = 0, ms = 600, bearing }) {
         const points = value.pointsFeet.map((p) => new THREE.Vector3(...routePoint(p, level)));
         if (!points.length)
             return;
         const way = points.at(-1).clone().sub(points[0]);
-        const azimuth = Math.hypot(way.x, way.z) > 1
-            ? facing(way.x, way.z)
-            : Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
+        const azimuth = bearing !== undefined
+            ? azimuthOf(bearing)
+            : Math.hypot(way.x, way.z) > 1
+                ? facing(way.x, way.z)
+                : Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
         const up = new THREE.Vector3(-Math.sin(azimuth), 0, -Math.cos(azimuth));
         const right = new THREE.Vector3(Math.cos(azimuth), 0, -Math.sin(azimuth));
         const along = points.map((p) => p.dot(up));
@@ -844,6 +865,21 @@ export function createIndoorScene(host, options) {
             else
                 ease(300);
         },
+        /**
+         * Puts a direction at the top of the view, in degrees clockwise from the top of the drawing, such as the way
+         * somebody at a fixed screen faces. Left out, the drawing's own. Called again, it undoes a visitor's turning.
+         */
+        setBearing(value) {
+            if (value !== undefined && !Number.isFinite(value))
+                throw new RangeError('Expected a bearing in degrees.');
+            turned = value;
+            if (!shell || (guide && step))
+                return;
+            if (!routeView && camera.zoom <= fitScale * 1.01)
+                fit(300);
+            else
+                turnBack();
+        },
         focusPlace(number, coordinates) {
             building = undefined;
             selected = { number, anchor: [coordinates[0], 1, coordinates[1]] };
@@ -897,6 +933,7 @@ export function createIndoorScene(host, options) {
             ahead = new Set();
             // The view a trip turned goes back to the drawing's own.
             viewport.setPlan(plan, 0.76);
+            turnBack();
         },
         setRoute(value) {
             if (guide && value && value === route)

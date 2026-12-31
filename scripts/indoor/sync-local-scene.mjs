@@ -27,6 +27,8 @@ const entries = [
   "indoor/floors",
   "indoor/journey",
   "indoor/providers/openindoormaps",
+  "indoor/tracker",
+  "internal/xml",
 ];
 if (
   pkg.name !== "@pgmaps/geo-toolkit" ||

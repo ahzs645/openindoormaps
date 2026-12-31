@@ -14,6 +14,7 @@ export interface IndoorDirections {
     }[];
     metres: number;
 }
+type ShownStep = Pick<IndoorDirections['instructions'][number], 'levelId' | 'pointsFeet'>;
 export interface IndoorVisitorOptions<F extends string> {
     directory: IndoorDirectory<IndoorPlace<F>>;
     initial: F;
@@ -34,6 +35,7 @@ export declare function createIndoorVisitor<F extends string>(options: IndoorVis
     mount(host: HTMLElement, notify: (status: IndoorSceneStatus) => void, select: (place: IndoorPlace<F>) => void, onFloor: (floor: F) => void, onOutline?: (drawing: IndoorDrawing) => void, roomLabels?: IndoorRoomLabels<F>): {
         setFloor: (next: F) => void;
         setPlan: (value: boolean) => void;
+        setBearing: (value?: number) => void;
         setSteps: (value: boolean) => void;
         zoom: (factor: number) => void;
         tilt: (delta: number) => void;
@@ -41,6 +43,10 @@ export declare function createIndoorVisitor<F extends string>(options: IndoorVis
         retry: () => void;
         focusBuilding(id: string): void;
         focus(key: string): void;
+        /** Shows a walk that was worked out elsewhere, such as one under rules the visitor does not know. */
+        drawRoute(path: IndoorRouteShape, steps: readonly ShownStep[]): {
+            show: (index?: number, guide?: IndoorGuide<F>) => void;
+        };
         clearRoute(): void;
         directions(from: string, to: string, profile: IndoorProfile, signal: AbortSignal): Promise<{
             line: [number, number][];
@@ -51,9 +57,9 @@ export declare function createIndoorVisitor<F extends string>(options: IndoorVis
                 message: string;
                 metres: number;
             }[];
-            /** With a guide the camera travels to the step, facing the way it goes. */
-            show(index?: number, guide?: IndoorGuide<F>): void;
+            show: (index?: number, guide?: IndoorGuide<F>) => void;
         }>;
         dispose(): void;
     };
 };
+export {};
