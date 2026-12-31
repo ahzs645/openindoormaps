@@ -11,6 +11,10 @@ import { overlapsRoute, placeStops } from './scene-route.js';
 const FADE = 160;
 /** A named room can be selected near its middle, label or not, from this many pixels to a metre. */
 const ROOMS_FROM = 5;
+// Drawn, not typed: arrow characters take their width from the visitor's system font.
+const liftIcon = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" ' +
+    'stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M7 20V4M3 8l4-4 4 4M17 4v16M21 16l-4 4-4-4"/></svg>';
 export function createIndoorScene(host, options) {
     const { initial, onStatus: notify, onSelect: select, onBuilding, layout = 'docked', onOutline, projection, labels = { scene: '3D indoor map', plan: '2D floor plan' }, } = options;
     const routePoint = projection.project;
@@ -202,7 +206,7 @@ export function createIndoorScene(host, options) {
             button.setAttribute('aria-label', caption);
             button.setAttribute('aria-expanded', 'false');
             button.dataset.uncertain = String(!!lift.uncertain);
-            button.textContent = '↑↓';
+            button.innerHTML = liftIcon;
             const detail = document.createElement('span');
             detail.textContent = caption;
             button.append(detail);
