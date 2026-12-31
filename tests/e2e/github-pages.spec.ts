@@ -337,6 +337,11 @@ test("A cross-campus trip stays clear of the directions panel on resize and floo
   await expect
     .poll(async () => Object.keys(await labels()), { timeout: 30_000 })
     .toEqual(expect.arrayContaining(["From 1", "B"]));
+  // Near the campus boundary the lift symbol and route projection differ
+  // by about 7 mm. Keep the actual transfer above the line on arrival.
+  const transfer = view.locator(".scene-lift.scene-transfer");
+  await expect(transfer).toHaveAccessibleName("Lift 10 West");
+  await expect(transfer).toBeVisible();
   await changeCampusFloor(page, "Floor 1");
   await expect
     .poll(async () => Object.keys(await labels()))

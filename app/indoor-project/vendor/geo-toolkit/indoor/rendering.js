@@ -532,10 +532,10 @@ export function createIndoorScene(host, options) {
         routeLabels = undefined;
         journey = route ? floorJourney(route, level, projection) : undefined;
         distances = new Map();
-        // The exporter rounds each lobby to millimetres. Keep the actual
-        // transfer button above the line without obscuring nearby walkways.
+        // The drawing and local route projection can differ by a few millimetres.
+        // Match the same landing within 1 cm without moving the button or the route.
         for (const { button, point } of lifts)
-            button.classList.toggle('scene-transfer', !!journey?.stops.some(({ lift, point: [x, , z] }) => lift && Math.abs(x - point[0]) < 0.001 && Math.abs(z - point[2]) < 0.001));
+            button.classList.toggle('scene-transfer', !!journey?.stops.some(({ lift, point: [x, , z] }) => lift && Math.hypot(x - point[0], z - point[2]) <= 0.01));
         if (!shell || !journey || !hasLeg() || guide) {
             controls.minZoom = fitScale * 0.75;
             change();

@@ -98,7 +98,7 @@ index cf80e0d..ecf4b8b 100644
 +  return { positions, colors, indices, bounds: blockBounds(positions, indices), common, solidEnd, labels }
  }
 diff --git a/src/indoor/rendering.ts b/src/indoor/rendering.ts
-index 4031ce8..fadfed7 100644
+index 4031ce8..5086574 100644
 --- a/src/indoor/rendering.ts
 +++ b/src/indoor/rendering.ts
 @@ -2,10 +2,15 @@
@@ -525,7 +525,7 @@ index 4031ce8..fadfed7 100644
      w = host.clientWidth
      h = host.clientHeight
      if (!w || !h) return
-@@ -468,39 +577,67 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+@@ -468,39 +577,65 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
      overlay.height = h * scale
      ctx.setTransform(scale, 0, 0, scale, 0, 0)
      frameMap()
@@ -567,14 +567,12 @@ index 4031ce8..fadfed7 100644
      distances = new Map()
 -    // A followed step moves the camera itself, once its floor is here.
 -    if (!shell || !journey || guide) {
-+    // The exporter rounds each lobby to millimetres. Keep the actual
-+    // transfer button above the line without obscuring nearby walkways.
++    // The drawing and local route projection can differ by a few millimetres.
++    // Match the same landing within 1 cm without moving the button or the route.
 +    for (const { button, point } of lifts)
 +      button.classList.toggle(
 +        'scene-transfer',
-+        !!journey?.stops.some(
-+          ({ lift, point: [x, , z] }) => lift && Math.abs(x - point[0]) < 0.001 && Math.abs(z - point[2]) < 0.001,
-+        ),
++        !!journey?.stops.some(({ lift, point: [x, , z] }) => lift && Math.hypot(x - point[0], z - point[2]) <= 0.01),
 +      )
 +    if (!shell || !journey || !hasLeg() || guide) {
 +      controls.minZoom = fitScale * 0.75
@@ -610,7 +608,7 @@ index 4031ce8..fadfed7 100644
    }
    /** Frames a step between the host's cards, the way it goes pointing up the screen. */
    function follow(value: Step, { plan: above, top = 0, bottom = 0, ms = 600 }: IndoorGuide<F>) {
-@@ -534,7 +671,9 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+@@ -534,7 +669,9 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
      target.y = points[0].y
      plan = above
      canvas.setAttribute('aria-label', plan ? labels.plan : labels.scene)
@@ -621,7 +619,7 @@ index 4031ce8..fadfed7 100644
    }
    function focusSelection() {
      if (!shell) return
-@@ -547,18 +686,14 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+@@ -547,18 +684,14 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
          focus(new THREE.Vector3(label[1] / 1000, 2, label[3] / 1000), Math.max(fitScale * 2.2, Math.min(w, h) / 75))
      } else if (step?.pointsFeet.length) {
        const points = step.pointsFeet.map((p) => new THREE.Vector3(...routePoint(p, level)))
@@ -644,7 +642,7 @@ index 4031ce8..fadfed7 100644
        const box = d.object.geometry.boundingBox!
        const t = controls.target
        if (camera.zoom < fitScale * 1.5 || t.x < box.min.x || t.x > box.max.x || t.z < box.min.z || t.z > box.max.z) {
-@@ -569,10 +704,13 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+@@ -569,10 +702,13 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
      if (route) focusJourney()
      focusSelection()
      reveal = false
@@ -662,7 +660,7 @@ index 4031ce8..fadfed7 100644
      paint()
      notify('ready')
    }
-@@ -632,7 +770,7 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+@@ -632,7 +768,7 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
            })
          } else {
            keep(id, drawing)
@@ -671,7 +669,7 @@ index 4031ce8..fadfed7 100644
          }
        })
        .catch(() => {
-@@ -655,8 +793,11 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+@@ -655,8 +791,11 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
      active = undefined
      focusJourney()
      const cached = cache.get(id)
@@ -685,7 +683,7 @@ index 4031ce8..fadfed7 100644
        paint()
        notify('loading')
        load(id)
-@@ -664,14 +805,33 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+@@ -664,14 +803,33 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
    }
    let down = [0, 0]
    const start = (e: PointerEvent) => {
@@ -721,7 +719,7 @@ index 4031ce8..fadfed7 100644
      if (point) {
        if (hit) onBuilding(hit.text)
        reveal = false
-@@ -680,6 +840,7 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+@@ -680,6 +838,7 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
      }
    }
    function pointer(e: PointerEvent) {
@@ -729,7 +727,7 @@ index 4031ce8..fadfed7 100644
      const on = !!hitAt(e.offsetX, e.offsetY)
      if (on !== hovered) {
        canvas.style.cursor = on ? 'pointer' : 'grab'
-@@ -689,17 +850,41 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+@@ -689,17 +848,41 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
    resize()
    const watcher = new ResizeObserver(resize)
    watcher.observe(host)
@@ -775,7 +773,7 @@ index 4031ce8..fadfed7 100644
      },
      setPlan(value: boolean) {
        if (plan === value) return
-@@ -710,8 +895,12 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+@@ -710,8 +893,12 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
          follow(step, guide)
          return
        }
@@ -789,7 +787,7 @@ index 4031ce8..fadfed7 100644
      },
      focusPlace(number: string, coordinates: number[]) {
        building = undefined
-@@ -735,17 +924,21 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+@@ -735,17 +922,21 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
        step = undefined
        selected = undefined
        reveal = false
@@ -815,7 +813,7 @@ index 4031ce8..fadfed7 100644
        change()
      },
      /** Reads a trip's floors ahead and leaves the camera to `focusStep`. */
-@@ -779,14 +972,17 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+@@ -779,14 +970,17 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
        disposed = true
        cancelAnimationFrame(frame)
        cancelAnimationFrame(firstFrame)
