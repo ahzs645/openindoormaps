@@ -1,6 +1,6 @@
 // Sync only the reviewed compiled public entries so a restored checkout can
 // build offline. No datasets, authoring inputs or app imports belong here.
-import { copyFile, mkdir, readFile } from "node:fs/promises";
+import { access, copyFile, mkdir, readFile } from "node:fs/promises";
 import process from "node:process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,10 @@ const entries = [
   "indoor/index",
   "indoor/controls",
   "indoor/rendering",
+  "indoor/scene-buffer",
+  "indoor/scene-mesh",
+  "indoor/scene-motion",
+  "indoor/scene-route",
   "indoor/routing",
   "indoor/provider",
   "indoor/outdoor",
@@ -40,9 +44,13 @@ const notices = [
   "LICENSE-OpenIndoorMaps.txt",
   "NOTICE-OpenIndoorMaps.md",
 ];
-for (const file of [...files, ...notices]) {
-  const input = resolve(source, notices.includes(file) ? "" : "dist", file);
-  const target = resolve(output, file);
+// Check the whole build before replacing any part of the bundled engine.
+const inputs = [...files, ...notices].map((file) => ({
+  input: resolve(source, notices.includes(file) ? "" : "dist", file),
+  target: resolve(output, file),
+}));
+await Promise.all(inputs.map(({ input }) => access(input)));
+for (const { input, target } of inputs) {
   await mkdir(dirname(target), { recursive: true });
   await copyFile(input, target);
 }

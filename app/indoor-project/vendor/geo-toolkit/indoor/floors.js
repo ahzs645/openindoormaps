@@ -9,7 +9,10 @@ export function floorJourney(path, floor, { floorOf, project }) {
             return [];
         const prev = floors[i - 1], next = floors[i + 1];
         const label = !prev ? 'A' : !next ? 'B' : next !== floor ? 'To ' + next : prev !== floor ? 'From ' + prev : '';
-        return label ? [{ label, point: project(node.pointFeet, floor) }] : [];
+        if (!label)
+            return [];
+        const lift = path.edges[i - 1]?.kind === 'elevator' || path.edges[i]?.kind === 'elevator';
+        return [{ label, point: project(node.pointFeet, floor), ...(lift ? { lift: true } : {}) }];
     });
     return { segments, stops };
 }

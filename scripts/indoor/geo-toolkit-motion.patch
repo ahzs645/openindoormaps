@@ -1,0 +1,1274 @@
+diff --git a/src/indoor/floors.ts b/src/indoor/floors.ts
+index a6972c2..b71fb7e 100644
+--- a/src/indoor/floors.ts
++++ b/src/indoor/floors.ts
+@@ -2,8 +2,8 @@
+ // Adapted from OpenIndoorMaps floor projection with caller-defined geometry and level grouping.
+ export type IndoorPoint = [number, number, number]
+ export interface IndoorRouteShape {
+-  nodes: readonly { levelId: number; pointFeet: IndoorPoint }[]
+-  edges: readonly { pointsFeet: IndoorPoint[] }[]
++  nodes: readonly { levelId: number; pointFeet: IndoorPoint; roomKey?: string }[]
++  edges: readonly { pointsFeet: IndoorPoint[]; kind?: string }[]
+ }
+ export interface IndoorProjection<F extends string> {
+   floorOf: (level: number) => F
+@@ -25,7 +25,9 @@ export function floorJourney<F extends string>(
+     const prev = floors[i - 1],
+       next = floors[i + 1]
+     const label = !prev ? 'A' : !next ? 'B' : next !== floor ? 'To ' + next : prev !== floor ? 'From ' + prev : ''
+-    return label ? [{ label, point: project(node.pointFeet, floor) }] : []
++    if (!label) return []
++    const lift = path.edges[i - 1]?.kind === 'elevator' || path.edges[i]?.kind === 'elevator'
++    return [{ label, point: project(node.pointFeet, floor), ...(lift ? { lift: true } : {}) }]
+   })
+   return { segments, stops }
+ }
+diff --git a/src/indoor/geometry.ts b/src/indoor/geometry.ts
+index 48a0be4..519986d 100644
+--- a/src/indoor/geometry.ts
++++ b/src/indoor/geometry.ts
+@@ -5,7 +5,40 @@ export interface IndoorDrawing {
+   positions: Float32Array
+   colors: Uint8Array
+   indices: Uint32Array
++  /** Optional XYZ bounds for consecutive triangle blocks, computed alongside decoding. */
++  bounds?: Float32Array
+   common: number
+   solidEnd: number
+   labels: IndoorLabel[]
+ }
++
++// The exporter writes nearby faces consecutively. Keep their exact order
++// (including coincident finishes) and bound short runs in the decoder worker.
++export const indicesPerBlock = 128 * 3
++
++export function blockBounds(positions: Float32Array, indices: Uint32Array) {
++  const bounds = new Float32Array(6 * Math.ceil(indices.length / indicesPerBlock))
++  for (let start = 0, i = 0; start < indices.length; start += indicesPerBlock, i += 6) {
++    const end = Math.min(indices.length, start + indicesPerBlock)
++    let x0 = Infinity,
++      y0 = Infinity,
++      z0 = Infinity
++    let x1 = -Infinity,
++      y1 = -Infinity,
++      z1 = -Infinity
++    for (let j = start; j < end; j++) {
++      const k = indices[j] * 3
++      const x = positions[k],
++        y = positions[k + 1],
++        z = positions[k + 2]
++      x0 = Math.min(x0, x)
++      y0 = Math.min(y0, y)
++      z0 = Math.min(z0, z)
++      x1 = Math.max(x1, x)
++      y1 = Math.max(y1, y)
++      z1 = Math.max(z1, z)
++    }
++    bounds.set([x0, y0, z0, x1, y1, z1], i)
++  }
++  return bounds
++}
+diff --git a/src/indoor/providers/openindoormaps.ts b/src/indoor/providers/openindoormaps.ts
+index cf80e0d..ecf4b8b 100644
+--- a/src/indoor/providers/openindoormaps.ts
++++ b/src/indoor/providers/openindoormaps.ts
+@@ -1,6 +1,6 @@
+ // SPDX-License-Identifier: Apache-2.0
+ // Modified from OpenIndoorMaps scene-data. No bundled drawings or floor registry.
+-import type { IndoorDrawing, IndoorLabel } from '../geometry.js'
++import { blockBounds, type IndoorDrawing, type IndoorLabel } from '../geometry.js'
+ import type { IndoorPoint } from '../floors.js'
+ import { createIndoorDirectory, type IndoorPlace } from '../directory.js'
+
+@@ -28,7 +28,7 @@ export function projectOpenIndoorPoint(
+
+ // No project, picking or graph deserialization. Each file contains exactly
+ // one indexed, pre-coloured campus shell or occupied floor in local metres.
+-export function decodeOpenIndoorDrawing(bytes: Uint8Array): IndoorDrawing {
++export function decodeOpenIndoorDrawing(bytes: Uint8Array): IndoorDrawing & { bounds: Float32Array } {
+   if (bytes.byteLength < 20) throw new Error('Invalid campus drawing')
+   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+   const read = (i: number) => view.getUint32(i * 4, true)
+@@ -78,5 +78,5 @@ export function decodeOpenIndoorDrawing(bytes: Uint8Array): IndoorDrawing {
+     )
+   )
+     throw new Error('Invalid campus labels')
+-  return { positions, colors, indices, common, solidEnd, labels }
++  return { positions, colors, indices, bounds: blockBounds(positions, indices), common, solidEnd, labels }
+ }
+diff --git a/src/indoor/rendering.ts b/src/indoor/rendering.ts
+index 4031ce8..fadfed7 100644
+--- a/src/indoor/rendering.ts
++++ b/src/indoor/rendering.ts
+@@ -2,10 +2,15 @@
+ // Adapted from OpenIndoorMaps scene-view. Drawing I/O, annotations, floor
+ // identity and projection are supplied by the host. See NOTICE-OpenIndoorMaps.md.
+ import * as THREE from 'three'
+-import { createLocalMesh, createLocalScene, facing } from '../local-scene.js'
++import { createLocalScene, facing } from '../local-scene.js'
+ import { distanceFromJourney, floorJourney, type IndoorProjection, type IndoorRouteShape } from './floors.js'
+ import type { IndoorDrawing } from './geometry.js'
+
++import { sceneBuffer } from './scene-buffer.js'
++import { createMesh } from './scene-mesh.js'
++import { routeFrame, sceneMotion, topInset } from './scene-motion.js'
++import { overlapsRoute, placeStops, type Pixel, type ProjectedRoute } from './scene-route.js'
++
+ export type IndoorSceneStatus = 'outline' | 'loading' | 'ready' | 'failed' | 'unavailable'
+ type Marker = { x: number; y: number; z: number }
+ /** What a room's label says, and how it is written. */
+@@ -60,6 +65,8 @@ export interface IndoorSceneOptions<F extends string> {
+   onSelect: (label: string) => void
+   onBuilding: (id: string) => void
+   onOutline?: (drawing: IndoorDrawing) => void
++  /** Room numbers to prioritize when placing the two ends of a trip. */
++  roomNumber?: (floor: F, key: string) => string | undefined
+   labelColor?: (floor: F, label: string) => string | undefined
+   /** Without these, every room number that fits is drawn once the map is close enough. */
+   roomLabels?: IndoorRoomLabels<F>
+@@ -84,20 +91,6 @@ const FADE = 160
+ /** A named room can be selected near its middle, label or not, from this many pixels to a metre. */
+ const ROOMS_FROM = 5
+
+-function createMesh(data: IndoorDrawing) {
+-  const mesh = createLocalMesh(data)
+-  const g = mesh.object.geometry
+-  function mode(steps: boolean) {
+-    g.clearGroups()
+-    const hasSteps = data.solidEnd < data.indices.length
+-    if (steps && hasSteps) {
+-      g.addGroup(0, data.common, 0)
+-      g.addGroup(data.solidEnd, data.indices.length - data.solidEnd, 0)
+-    } else g.addGroup(0, data.solidEnd, 0)
+-  }
+-  mode(false)
+-  return { ...mesh, labels: data.labels, mode }
+-}
+ type Drawing = ReturnType<typeof createMesh>
+
+ export function createIndoorScene<F extends string>(host: HTMLElement, options: IndoorSceneOptions<F>) {
+@@ -113,7 +106,11 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+   } = options
+   const routePoint = projection.project
+   if (!Object.hasOwnProperty.call(options.floors, initial)) throw new Error('Unknown floor')
++  // Keep pointer coordinates fixed while the floor scrolls under the labels.
++  const surface = document.createElement('div')
++  surface.className = 'scene-surface'
+   const viewport = createLocalScene({
++    input: surface,
+     label: labels.scene,
+     onChange: change,
+     near: 1,
+@@ -121,14 +118,28 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+     minTilt: 0.08,
+     maxTilt: 1.2,
+   })
+-  const { canvas, scene, controls, camera, project, focus } = viewport
++  const { canvas, scene, controls, camera } = viewport
++  // Screen-space pan preserves finger travel at every tilt.
++  controls.screenSpacePanning = true
++  const motion = sceneMotion(camera, controls.target)
++  const reduce = globalThis.matchMedia('(prefers-reduced-motion: reduce)')
++  const v = new THREE.Vector3()
++  const project = (p: Point): Pixel => {
++    v.set(...p).project(motion.view)
++    return [((v.x + 1) * w) / 2, ((1 - v.y) * h) / 2]
++  }
++
+   const overlay = document.createElement('canvas')
+   const ctx = overlay.getContext('2d')!
+   overlay.setAttribute('aria-hidden', 'true')
+   overlay.style.pointerEvents = 'none'
+   const liftLayer = document.createElement('div')
+   liftLayer.className = 'scene-lifts'
+-  host.append(canvas, liftLayer, overlay)
++  surface.append(canvas)
++  host.append(surface, liftLayer, overlay)
++  const buffer = sceneBuffer(canvas)
++  let dragging = false
++  let wheelTimer: ReturnType<typeof setTimeout> | undefined
+   let w = 0,
+     h = 0,
+     frame = 0,
+@@ -140,6 +151,11 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+     request: AbortController | undefined,
+     shown = false
+   let route: IndoorRouteShape | undefined, journey: ReturnType<typeof floorJourney> | undefined
++  let routeLabels: Drawing['labels'] | undefined
++  const hasLeg = () => !!(journey?.segments.length || journey?.stops.length)
++  // A long trip can extend beyond the normal interior zoom threshold.
++  // Fit campus returns to the outline without discarding the directions.
++  let routeView: 'follow' | 'explore' | undefined
+   let selected: { number: string; anchor: Point } | undefined
+   let step: Step | undefined
+   let guide: IndoorGuide<F> | undefined
+@@ -158,9 +174,19 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+   let plan = false
+   let fitScale = 1
+   let hovered = false
+-  function drawText(text: string, x: number, y: number, major: boolean) {
++  const textWidths = new Map<string, number>()
++  function labelWidth(text: string, major: boolean) {
+     ctx.font = major ? '600 12px system-ui' : '600 11px system-ui'
+-    const width = ctx.measureText(text).width + 14
++    const key = (major ? '+' : '-') + text
++    let width = textWidths.get(key)
++    if (width === undefined) {
++      width = ctx.measureText(text).width + 14
++      textWidths.set(key, width)
++    }
++    return width
++  }
++  function drawText(text: string, x: number, y: number, major: boolean) {
++    const width = labelWidth(text, major)
+     ctx.fillStyle = major ? 'rgba(255,255,255,.94)' : (options.labelColor?.(level, text) ?? 'rgba(255,255,255,.82)')
+     ctx.beginPath()
+     ctx.roundRect(x - width / 2, y - 10, width, 20, 6)
+@@ -189,17 +215,16 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+   }
+   const roomFont = ({ weight = 600, size = 11 }: IndoorRoomName) => `${weight} ${size}px system-ui`
+   /** Draws the rooms the host chose, fading each in and out. */
+-  function drawRooms(rooms: IndoorRoomLabels<F>, drawing: Drawing, lifts: number[][]) {
++  function drawRooms(rooms: IndoorRoomLabels<F>, drawing: Drawing, lifts: Pixel[], line?: ProjectedRoute) {
+     const now = performance.now()
+-    const step = Math.min(48, now - painted) / FADE
++    const step = reduce.matches ? 1 : Math.min(48, now - painted) / FADE
+     painted = now
+     const before = alphas
+     alphas = new Map()
+     const taken: IndoorBox[] = lifts.map(([x, y]) => ({ x0: x - 14, y0: y - 14, x1: x + 14, y1: y + 14 }))
+-    for (const { label, point } of journey?.stops ?? []) {
+-      const [x, y] = project(point)
+-      const reach = label.length > 1 ? 34 : 13
+-      taken.push({ x0: x - reach, y0: y - 13, x1: x + reach, y1: y + 13 })
++    for (const { point, caption, radius } of line?.stops ?? []) {
++      const [x, y] = caption ?? point
++      taken.push({ x0: x - radius, y0: y - 13, x1: x + radius, y1: y + 13 })
+     }
+     if (selected) {
+       const [x, y] = project(anchor()!)
+@@ -216,7 +241,7 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+       if (journey && !distances.has(id)) distances.set(id, distanceFromJourney(journey, point))
+       seen.push({ ...name, id, x, y, point, shown: before.has(level + '/' + id), fromRoute: distances.get(id) })
+     }
+-    const kept = new Set(rooms.choose(seen, camera.zoom, taken))
++    const kept = new Set(rooms.choose(seen, motion.view.zoom, taken))
+     let fading = false
+     seen.forEach((label, i) => {
+       const { id, x, y, width, height, point } = label
+@@ -239,8 +264,8 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+       lines.forEach((line, n) => ctx.fillText(line, x, y + (n - (lines.length - 1) / 2) * ((label.size ?? 11) + 2)))
+     })
+     ctx.globalAlpha = 1
+-    if (camera.zoom >= ROOMS_FROM) {
+-      const reach = Math.min(44, 2.2 * camera.zoom)
++    if (motion.view.zoom >= ROOMS_FROM) {
++      const reach = Math.min(44, 2.2 * motion.view.zoom)
+       for (const { id, x, y, point } of seen) hits.push({ x, y, text: id, point, reach: [reach, reach], middle: true })
+     }
+     if (fading) change()
+@@ -286,31 +311,80 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+   }
+   let lifts = liftButtons(level)
+   function paint() {
++    // A synchronous load or cached floor switch can satisfy a pending paint.
++    if (frame) cancelAnimationFrame(frame)
++    frame = 0
+     if (!shell || disposed) return
+-    shown = !!active && (plan || camera.zoom >= fitScale * 1.5)
++    const moving = motion.advance(performance.now(), reduce.matches)
++    if (moving) change()
++    const view = motion.view
++    // Avoid flicker on small reversals at the overview threshold.
++    shown = !!active && (plan || !!routeView || view.zoom >= fitScale * (shown ? 1.4 : 1.5))
+     shell.object.visible = !shown
+     if (active) active.object.visible = shown
+     const current = shown && active ? active : shell
+-    host.dataset.layer = shown ? 'interior' : 'outline'
+-    viewport.render()
++    const layer = shown ? 'interior' : 'outline'
++    if (host.dataset.layer !== layer) host.dataset.layer = layer
++    view.updateMatrixWorld()
++    if (!shown) buffer.reset()
++    const preview = dragging || !!wheelTimer || (moving && view.quaternion.angleTo(camera.quaternion) < 1e-6)
++    const drawingView = shown ? buffer.frame(view, preview) : view
++    if (drawingView) {
++      if (shown) current.prepare(drawingView, steps)
++      viewport.render(drawingView)
++    }
+     ctx.clearRect(0, 0, w, h)
+     hits = []
+     // Keep lifts visible one zoom earlier than the room numbers. The
+     // graph locations are door-side lobbies, not physical shaft volumes.
+-    const liftPositions: number[][] = []
++    const liftPositions: Pixel[] = []
+     for (const { button, point } of lifts) {
+       const [a, b] = project(point)
+       button.hidden =
+-        !shown || camera.zoom < Math.min(3, Math.min(w, h) / 115) || a < 14 || b < 14 || a > w - 14 || b > h - 14
++        !shown || view.zoom < Math.min(3, Math.min(w, h) / 115) || a < 14 || b < 14 || a > w - 14 || b > h - 14
+       if (button.hidden) continue
+       button.style.transform = 'translate(' + Math.round(a - 14) + 'px,' + Math.round(b - 14) + 'px)'
+       button.style.setProperty('--shift', Math.max(0, Math.min(w - 180, a - 90)) - a + 14 + 'px')
+       button.classList.toggle('below', b < 60)
+       liftPositions.push([a, b])
+     }
+-    if (shown && active && options.roomLabels) drawRooms(options.roomLabels, active, liftPositions)
+-    else if (!shown || camera.zoom >= Math.min(7, Math.min(w, h) / 80)) {
+-      for (const [n, x, y, z] of current.labels) {
++    // Project the measured vertices once for both layout and painting.
++    const line: ProjectedRoute | undefined =
++      shown && journey
++        ? {
++            segments: journey.segments.map((segment) => segment.map((p) => project(p))),
++            stops: journey.stops.map(({ label, point }) => ({
++              label,
++              point: project(point),
++              radius: label.length === 1 ? 12 : labelWidth(label, true) / 2,
++            })),
++            step: step?.pointsFeet.map((p) => project(routePoint(p, level))) ?? [],
++          }
++        : undefined
++    if (line) {
++      const desktopTop = w < 936 ? 134 : 70
++      placeStops(
++        line,
++        liftPositions,
++        layout === 'docked'
++          ? {
++              left: 4,
++              right: w - 4,
++              top: guide?.top ?? 4,
++              bottom: h - (guide?.bottom ?? 4),
++            }
++          : {
++              left: w < 768 ? 4 : 382,
++              top: w < 768 ? topInset : desktopTop,
++              right: w - 62,
++              bottom: w < 768 ? h - bottomInset - 4 : h - 64,
++            },
++      )
++    }
++    if (shown && active && options.roomLabels) drawRooms(options.roomLabels, active, liftPositions, line)
++    else if (!shown || view.zoom >= Math.min(7, Math.min(w, h) / 80)) {
++      const labels = shown && routeLabels ? routeLabels : current.labels
++      for (const [n, x, y, z] of labels) {
+         const point: Point = [x / 1000, y / 1000, z / 1000]
+         const [a, b] = project(point)
+         if (a < 15 || a > w - 15 || b < 8 || b > h - 8) continue
+@@ -318,24 +392,39 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+         // same row. Move a callout by at most one row and keep its real
+         // anchor for zoom. Place numbers keep their floor anchors.
+         const nearTools = layout === 'overlay' && w < 768 && b > h - 438 && b < h - 176
+-        const left = shown ? a : Math.max(46, Math.min(w - (nearTools ? 107 : 46), a))
+-        const besideLift = shown && liftPositions.some(([x, y]) => Math.abs(x - left) < 49 && Math.abs(y - b) < 26)
+-        // At close range, give adjacent door and reception numbers a
+-        // second row with a leader instead of losing the later one.
+-        const roomRows = besideLift ? [b - 30, b + 30] : [b]
+-        if (!besideLift && camera.zoom >= 16) roomRows.push(b + 27, b - 27)
+-        const row = (shown ? roomRows : [b, b - 29, b + 29]).find(
+-          (v) =>
++        const origin = shown ? a : Math.max(46, Math.min(w - (nearTools ? 107 : 46), a))
++        const besideLift = shown && liftPositions.some(([x, y]) => Math.abs(x - origin) < 49 && Math.abs(y - b) < 26)
++        const halfWidth = line ? labelWidth(n, false) / 2 : 0
++        const onRoute = line && overlapsRoute(line, origin, b, halfWidth)
++        const candidates: Pixel[] = [[origin, b]]
++        if (!shown) candidates.push([origin, b - 29], [origin, b + 29])
++        else if (besideLift) candidates.push([origin, b - 30], [origin, b + 30])
++        else if (view.zoom >= 16 || onRoute) candidates.push([origin, b + 27], [origin, b - 27])
++        // A nearly vertical route can cross every row. Try one short
++        // horizontal leader on either side while keeping the room's anchor.
++        if (onRoute && overlapsRoute(line, origin, b, 0)) {
++          const gap = halfWidth + 28
++          candidates.push([a - gap, b], [a + gap, b])
++        }
++        const position = candidates.find(
++          ([u, v]) =>
+             v >= 8 &&
+             v <= h - 8 &&
+-            !liftPositions.some(([x, y]) => Math.abs(x - left) < 49 && Math.abs(y - v) < 26) &&
+-            !hits.some((t) => Math.abs(t.x - left) < (shown ? 68 : 92) && Math.abs(t.y - v) < (shown ? 23 : 28)),
++            u >= halfWidth &&
++            u <= w - halfWidth &&
++            !liftPositions.some(([x, y]) => Math.abs(x - u) < 49 && Math.abs(y - v) < 26) &&
++            !hits.some((t) => Math.abs(t.x - u) < (shown ? 68 : 92) && Math.abs(t.y - v) < (shown ? 23 : 28)) &&
++            !(line && (u === origin && v === b ? onRoute : overlapsRoute(line, u, v, halfWidth))),
+         )
+-        if (row === undefined) continue
++        if (!position) continue
++        const [left, row] = position
+         if (row !== b || left !== a) {
+           ctx.beginPath()
+           ctx.moveTo(a, b)
+-          ctx.lineTo(left, row)
++          ctx.lineTo(
++            left === a || row !== b ? left : left - Math.sign(left - a) * halfWidth,
++            left === a ? row - Math.sign(row - b) * 10 : row,
++          )
+           ctx.lineWidth = 1.5
+           ctx.strokeStyle = '#496574'
+           ctx.stroke()
+@@ -345,7 +434,7 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+       }
+     }
+     // Captions never enter the hit list, search or route directory.
+-    if (shown && camera.zoom >= Math.min(6, Math.min(w, h) / 80)) {
++    if (shown && view.zoom >= Math.min(6, Math.min(w, h) / 80)) {
+       for (const note of options.floors[level].notes ?? []) {
+         const cutaway = note.type === 'cutaway'
+         const [a, b] = project([note.x / 1000, note.y / 1000, note.z / 1000])
+@@ -355,6 +444,7 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+           (v) =>
+             v >= 12 &&
+             v <= h - 12 &&
++            !(line && overlapsRoute(line, a, v, labelWidth(note.text, false) / 2)) &&
+             !hits.some((t) => Math.abs(t.x - a) < radius + 32 && Math.abs(t.y - v) < 24) &&
+             !liftPositions.some(([x, y]) => Math.abs(x - a) < radius + 19 && Math.abs(y - v) < 27),
+         )
+@@ -370,13 +460,12 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+       ctx.stroke()
+       drawText(selected.number, x, y, true)
+     }
+-    if (journey && shown) {
++    if (line) {
+       ctx.lineCap = 'round'
+       ctx.lineJoin = 'round'
+       ctx.beginPath()
+-      for (const segment of journey.segments)
+-        segment.forEach((p, i) => {
+-          const [a, b] = project(p)
++      for (const segment of line.segments)
++        segment.forEach(([a, b], i) => {
+           if (i === 0) ctx.moveTo(a, b)
+           else ctx.lineTo(a, b)
+         })
+@@ -386,23 +475,32 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+       ctx.lineWidth = 3.5
+       ctx.strokeStyle = '#073bb9'
+       ctx.stroke()
+-      if (step?.pointsFeet.length) {
++      if (line.step.length > 0) {
+         ctx.beginPath()
+-        for (const point of step.pointsFeet) {
+-          const [x, y] = project(routePoint(point, level))
+-          ctx.lineTo(x, y)
+-        }
++        for (const [x, y] of line.step) ctx.lineTo(x, y)
+         ctx.lineWidth = 6
+         ctx.strokeStyle = '#0088eb'
+         ctx.stroke()
+-        const [x, y] = project(routePoint(step.pointsFeet[0], level))
++        const [x, y] = line.step[0]
+         ctx.beginPath()
+         ctx.arc(x, y, 15, 0, Math.PI * 2)
+         ctx.lineWidth = 3
+         ctx.stroke()
+       }
+-      for (const stop of journey.stops) {
+-        const [x, y] = project(stop.point)
++      for (const {
++        point: [x, y],
++        caption,
++      } of line.stops) {
++        if (!caption) continue
++        ctx.beginPath()
++        ctx.moveTo(x, y)
++        ctx.lineTo(...caption)
++        ctx.strokeStyle = '#496574'
++        ctx.lineWidth = 1.5
++        ctx.stroke()
++      }
++      for (const stop of line.stops) {
++        const [x, y] = stop.caption ?? stop.point
+         if (stop.label.length > 1) {
+           drawText(stop.label, x, y, true)
+           continue
+@@ -429,8 +527,18 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+       paint()
+     })
+   }
+-  function fit() {
++  function ease(duration = 350) {
++    motion.begin(reduce.matches ? 0 : duration, performance.now())
++    change()
++  }
++  function focus(target: THREE.Vector3, scale: number, duration = 350) {
++    if (routeView) routeView = 'explore'
++    viewport.focus(target, scale)
++    ease(duration)
++  }
++  function fit(duration = 0) {
+     if (!shell) return
++    routeView = undefined
+     // The host supplies the orientation best suited to its drawing.
+     const width = layout === 'overlay' && w >= 768 ? w - 374 : w
+     const height = layout === 'overlay' && w < 768 ? h - 246 : h
+@@ -445,10 +553,9 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+     fitScale = Math.max(0.15, fitScale)
+     controls.minZoom = fitScale * 0.75
+     controls.maxZoom = Math.max(42, fitScale * 24)
+-    focus(controls.target, fitScale)
++    focus(controls.target, fitScale, duration)
+   }
+   let bottomInset = 0
+-  const topInset = 112 // Mode switch and level picker on a phone.
+   function frameMap() {
+     if (!w || !h) return
+     // Keep camera projection, canvas labels and ray picks in the same frame.
+@@ -459,6 +566,8 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+   }
+   function resize() {
+     const old = w
++    if (w === host.clientWidth && h === host.clientHeight) return
++    buffer.reset()
+     w = host.clientWidth
+     h = host.clientHeight
+     if (!w || !h) return
+@@ -468,39 +577,67 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+     overlay.height = h * scale
+     ctx.setTransform(scale, 0, 0, scale, 0, 0)
+     frameMap()
+-    if (layout === 'docked' && journey && !step) focusJourney()
+-    if (
++    if (routeView === 'follow') focusJourney(0)
++    else if (
+       old &&
+       (!shown || (plan && camera.zoom <= fitScale * 1.01)) &&
+-      !journey &&
++      !routeView &&
+       !reveal &&
+       camera.zoom < fitScale * 1.5
+     )
+       fit()
+     change()
+   }
+-  function focusJourney() {
++  function framePath(points: THREE.Vector3[], instruction: boolean, duration: number) {
++    if (layout === 'docked') {
++      const box = new THREE.Box3().setFromPoints(points)
++      const span = box.getSize(new THREE.Vector3()).length()
++      const scale = instruction
++        ? Math.max(fitScale * 1.75, (Math.min(w, h) * 0.65) / Math.max(18, span))
++        : Math.max(fitScale * 1.65, (Math.min(w, h) * 0.72) / Math.max(24, span))
++      focus(box.getCenter(new THREE.Vector3()), scale, duration)
++      routeView = instruction ? 'explore' : 'follow'
++      return
++    }
++    const { centre, scale } = routeFrame(camera, points, fitScale, bottomInset, instruction)
++    controls.minZoom = Math.min(fitScale * 0.75, scale * 0.9)
++    focus(centre, scale, duration)
++    routeView = instruction ? 'explore' : 'follow'
++  }
++  function focusJourney(duration = 350) {
++    routeView = undefined
++    routeLabels = undefined
+     journey = route ? floorJourney(route, level, projection) : undefined
+     distances = new Map()
+-    // A followed step moves the camera itself, once its floor is here.
+-    if (!shell || !journey || guide) {
++    // The exporter rounds each lobby to millimetres. Keep the actual
++    // transfer button above the line without obscuring nearby walkways.
++    for (const { button, point } of lifts)
++      button.classList.toggle(
++        'scene-transfer',
++        !!journey?.stops.some(
++          ({ lift, point: [x, , z] }) => lift && Math.abs(x - point[0]) < 0.001 && Math.abs(z - point[2]) < 0.001,
++        ),
++      )
++    if (!shell || !journey || !hasLeg() || guide) {
++      controls.minZoom = fitScale * 0.75
+       change()
+       return
+     }
++    // Lay out the requested rooms first. A newly visible neighbour should
++    // not displace the origin or destination caption during a drag.
++    if (route && active && !options.roomLabels && options.roomNumber) {
++      const rooms = new Set(
++        [route.nodes[0], route.nodes.at(-1)].map((node) =>
++          node?.roomKey ? options.roomNumber?.(level, node.roomKey) : undefined,
++        ),
++      )
++      const priority = active.labels.filter(([n]) => rooms.has(n))
++      if (priority.length > 0) routeLabels = [...priority, ...active.labels.filter(([n]) => !rooms.has(n))]
++    }
+     const points = [...journey.segments.flat(), ...journey.stops.map((s) => s.point)].map(
+       (p) => new THREE.Vector3(...p),
+     )
+-    if (points.length === 0) {
+-      change()
+-      return
+-    }
+-    const box = new THREE.Box3().setFromPoints(points),
+-      span = box.getSize(new THREE.Vector3()).length()
+-    const available = layout === 'overlay' && w < 768 ? Math.max(150, h - bottomInset - topInset) : h
+-    focus(
+-      box.getCenter(new THREE.Vector3()),
+-      Math.max(fitScale * 1.65, (Math.min(w, available) * 0.72) / Math.max(24, span)),
+-    )
++    framePath(points, false, duration)
+   }
+   /** Frames a step between the host's cards, the way it goes pointing up the screen. */
+   function follow(value: Step, { plan: above, top = 0, bottom = 0, ms = 600 }: IndoorGuide<F>) {
+@@ -534,7 +671,9 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+     target.y = points[0].y
+     plan = above
+     canvas.setAttribute('aria-label', plan ? labels.plan : labels.scene)
+-    viewport.move({ target, zoom, tilt, azimuth }, ms)
++    controls.touches.TWO = plan ? THREE.TOUCH.DOLLY_PAN : THREE.TOUCH.DOLLY_ROTATE
++    motion.interrupt()
++    viewport.move({ target, zoom, tilt, azimuth }, reduce.matches ? 0 : ms)
+   }
+   function focusSelection() {
+     if (!shell) return
+@@ -547,18 +686,14 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+         focus(new THREE.Vector3(label[1] / 1000, 2, label[3] / 1000), Math.max(fitScale * 2.2, Math.min(w, h) / 75))
+     } else if (step?.pointsFeet.length) {
+       const points = step.pointsFeet.map((p) => new THREE.Vector3(...routePoint(p, level)))
+-      const box = new THREE.Box3().setFromPoints(points)
+-      focus(
+-        box.getCenter(new THREE.Vector3()),
+-        Math.max(fitScale * 1.75, (Math.min(w, h) * 0.65) / Math.max(18, box.getSize(new THREE.Vector3()).length())),
+-      )
++      framePath(points, true, 350)
+     }
+   }
+-  function showDrawing(d: Drawing) {
++  function showDrawing(d: Drawing, warm = false) {
++    buffer.reset()
+     active = d
+-    d.mode(steps)
+     scene.add(d.object)
+-    if (reveal && !journey?.segments.length && !journey?.stops.length) {
++    if (reveal && !hasLeg()) {
+       const box = d.object.geometry.boundingBox!
+       const t = controls.target
+       if (camera.zoom < fitScale * 1.5 || t.x < box.min.x || t.x > box.max.x || t.z < box.min.z || t.z > box.max.z) {
+@@ -569,10 +704,13 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+     if (route) focusJourney()
+     focusSelection()
+     reveal = false
+-    // Warm vertex/index buffers without ever showing both layers on screen.
+-    shell!.object.visible = false
+-    d.object.visible = true
+-    viewport.warm()
++    // Only warm a new floor hidden behind the outline. A visible one
++    // already uploads on its first draw, and cached floors are ready.
++    if (warm && !plan && !hasLeg() && camera.zoom < fitScale * 1.5) {
++      shell!.object.visible = false
++      d.object.visible = true
++      viewport.warm()
++    }
+     paint()
+     notify('ready')
+   }
+@@ -632,7 +770,7 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+           })
+         } else {
+           keep(id, drawing)
+-          showDrawing(drawing)
++          showDrawing(drawing, true)
+         }
+       })
+       .catch(() => {
+@@ -655,8 +793,11 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+     active = undefined
+     focusJourney()
+     const cached = cache.get(id)
+-    if (cached) showDrawing(cached)
+-    else {
++    if (cached) {
++      cache.delete(id)
++      cache.set(id, cached)
++      showDrawing(cached)
++    } else {
+       paint()
+       notify('loading')
+       load(id)
+@@ -664,14 +805,33 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+   }
+   let down = [0, 0]
+   const start = (e: PointerEvent) => {
++    motion.interrupt()
+     down = [e.clientX, e.clientY]
+   }
++  // Keep touch and high-resolution trackpad input direct. A discrete mouse
++  // wheel notch still uses MapControls' cursor anchor and zoom limits.
++  function wheel(e: WheelEvent) {
++    if (dragging) return
++    clearTimeout(wheelTimer)
++    wheelTimer = undefined
++    if (!e.ctrlKey && (e.deltaMode || Math.abs(e.deltaY) >= 40)) ease(140)
++    else {
++      motion.interrupt()
++      wheelTimer = setTimeout(() => {
++        wheelTimer = undefined
++        if (buffer.active) change()
++      }, 100)
++    }
++  }
+   function click(e: MouseEvent) {
+     if (Math.hypot(down[0] - e.clientX, down[1] - e.clientY) > 5) return
+-    const hit = hitAt(e.offsetX, e.offsetY)
++    const rect = surface.getBoundingClientRect()
++    const x = e.clientX - rect.left,
++      y = e.clientY - rect.top
++    const hit = hitAt(x, y)
+     if (hit && shown) select(hit.text)
+     if (shown) return
+-    const point = hit ? new THREE.Vector3(...hit.point) : shell && viewport.pick(shell.object, e.offsetX, e.offsetY)
++    const point = hit ? new THREE.Vector3(...hit.point) : shell && viewport.pick(shell.object, x, y, motion.view)
+     if (point) {
+       if (hit) onBuilding(hit.text)
+       reveal = false
+@@ -680,6 +840,7 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+     }
+   }
+   function pointer(e: PointerEvent) {
++    if (dragging || buffer.active) return
+     const on = !!hitAt(e.offsetX, e.offsetY)
+     if (on !== hovered) {
+       canvas.style.cursor = on ? 'pointer' : 'grab'
+@@ -689,17 +850,41 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+   resize()
+   const watcher = new ResizeObserver(resize)
+   watcher.observe(host)
+-  canvas.addEventListener('pointerdown', start)
+-  canvas.addEventListener('click', click)
+-  canvas.addEventListener('pointermove', pointer)
++  controls.addEventListener('change', () => {
++    if (dragging && routeView) routeView = 'explore'
++  })
++  let floorHeight = 0
++  controls.addEventListener('start', () => {
++    if (!dragging) floorHeight = controls.target.y
++    dragging = true
++  })
++  controls.addEventListener('end', () => {
++    dragging = false
++    // Slide along the view ray without moving a pixel. A later rotation
++    // should pivot at the floor even after a long drag on a tilted map.
++    const direction = camera.getWorldDirection(v)
++    if (Math.abs(direction.y) > 1e-6) {
++      direction.multiplyScalar((floorHeight - controls.target.y) / direction.y)
++      camera.position.add(direction)
++      controls.target.add(direction)
++      camera.updateMatrixWorld()
++    }
++    if (buffer.active) change()
++  })
++  surface.addEventListener('pointerdown', start, true)
++  surface.addEventListener('wheel', wheel, { passive: true, capture: true })
++  surface.addEventListener('click', click)
++  surface.addEventListener('pointermove', pointer)
+   notify('outline')
+   load(null)
+   return {
+     setSheetHeight(height: number) {
+       if (height === bottomInset) return
++      buffer.reset()
+       bottomInset = height
+       frameMap()
+-      if (route && !step) focusJourney()
++      if (routeView === 'follow') focusJourney()
++      else if (shell) ease()
+     },
+     setPlan(value: boolean) {
+       if (plan === value) return
+@@ -710,8 +895,12 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+         follow(step, guide)
+         return
+       }
++      controls.touches.TWO = plan ? THREE.TOUCH.DOLLY_PAN : THREE.TOUCH.DOLLY_ROTATE
+       viewport.setPlan(plan, 0.76)
+-      if (shell && camera.zoom <= fitScale * 1.01) fit()
++      if (!shell) return
++      if (!routeView && camera.zoom <= fitScale * 1.01) fit(300)
++      else if (routeView === 'follow') focusJourney(300)
++      else ease(300)
+     },
+     focusPlace(number: string, coordinates: number[]) {
+       building = undefined
+@@ -735,17 +924,21 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+       step = undefined
+       selected = undefined
+       reveal = false
+-      fit()
++      fit(350)
+     },
+     setFloor,
+     zoom(factor: number) {
+       reveal = false
+-      focus(controls.target, camera.zoom * factor)
++      focus(controls.target, camera.zoom * factor, 250)
++    },
++    tilt(delta: number) {
++      viewport.tiltBy(delta)
++      if (routeView === 'follow') focusJourney(250)
++      else ease(250)
+     },
+-    tilt: viewport.tiltBy,
+     setSteps(value: boolean) {
+       steps = value
+-      active?.mode(value)
++      buffer.reset()
+       change()
+     },
+     /** Reads a trip's floors ahead and leaves the camera to `focusStep`. */
+@@ -779,14 +972,17 @@ export function createIndoorScene<F extends string>(host: HTMLElement, options:
+       disposed = true
+       cancelAnimationFrame(frame)
+       cancelAnimationFrame(firstFrame)
++      clearTimeout(wheelTimer)
+       watcher.disconnect()
+       request?.abort()
+       reading?.abort()
+       shell?.dispose()
+       for (const d of cache.values()) d.dispose()
+-      canvas.removeEventListener('pointerdown', start)
+-      canvas.removeEventListener('click', click)
+-      canvas.removeEventListener('pointermove', pointer)
++      surface.removeEventListener('pointerdown', start, true)
++      surface.removeEventListener('wheel', wheel, true)
++      surface.removeEventListener('click', click)
++      surface.removeEventListener('pointermove', pointer)
++      surface.remove()
+       viewport.dispose()
+       overlay.remove()
+       liftLayer.remove()
+diff --git a/src/indoor/scene-buffer.ts b/src/indoor/scene-buffer.ts
+new file mode 100644
+index 0000000..e3c3cae
+--- /dev/null
++++ b/src/indoor/scene-buffer.ts
+@@ -0,0 +1,60 @@
++// SPDX-License-Identifier: Apache-2.0
++import { OrthographicCamera, Quaternion, Vector3 } from 'three'
++
++// Translation and zoom of an orthographic camera move all elevations by the
++// same screen transform. Reuse the last image while it covers the viewport.
++// Markers, labels and picks still use the live camera on every frame.
++export function sceneBuffer(canvas: HTMLCanvasElement) {
++  const base = new OrthographicCamera()
++  const offset = new Vector3()
++  const inverse = new Quaternion()
++  let valid = false
++  function reset() {
++    if (canvas.style.transform) canvas.style.transform = ''
++    valid = false
++  }
++
++  function reuse(view: OrthographicCamera) {
++    const scale = view.zoom / base.zoom
++    if (scale <= 1 || scale > 1.5 || base.quaternion.angleTo(view.quaternion) >= 1e-6) return false
++    offset.subVectors(base.position, view.position).applyQuaternion(inverse.copy(view.quaternion).invert())
++    const x = offset.x * view.zoom + (base.view?.offsetX ?? 0) * scale - (view.view?.offsetX ?? 0)
++    const y = -offset.y * view.zoom + (base.view?.offsetY ?? 0) * scale - (view.view?.offsetY ?? 0)
++    // Leave a pixel at each edge for rounding on fractional device scales.
++    if (
++      Math.abs(x) + 1 > ((view.right - view.left) * (scale - 1)) / 2 ||
++      Math.abs(y) + 1 > ((view.top - view.bottom) * (scale - 1)) / 2
++    )
++      return false
++    canvas.style.transform = `translate3d(${x}px,${y}px,0) scale(${scale})`
++    return true
++  }
++
++  function frame(view: OrthographicCamera, moving: boolean) {
++    if (moving && valid && reuse(view)) return null
++    base.copy(view)
++    valid = true
++    if (!moving) {
++      // Always settle at native resolution, including after pointercancel.
++      canvas.style.transform = ''
++      return view
++    }
++    // A small margin in the existing canvas avoids a larger GPU allocation.
++    const scale = 1.25
++    base.zoom /= scale
++    if (base.view) {
++      base.view.offsetX /= scale
++      base.view.offsetY /= scale
++    }
++    base.updateProjectionMatrix()
++    canvas.style.transform = `scale(${scale})`
++    return base
++  }
++  return {
++    frame,
++    reset,
++    get active() {
++      return !!canvas.style.transform
++    },
++  }
++}
+diff --git a/src/indoor/scene-mesh.ts b/src/indoor/scene-mesh.ts
+new file mode 100644
+index 0000000..f4ba4a5
+--- /dev/null
++++ b/src/indoor/scene-mesh.ts
+@@ -0,0 +1,52 @@
++// SPDX-License-Identifier: Apache-2.0
++import * as THREE from 'three'
++import { createLocalMesh } from '../local-scene.js'
++import { indicesPerBlock, type IndoorDrawing } from './geometry.js'
++
++export function createMesh(data: IndoorDrawing) {
++  const mesh = createLocalMesh(data)
++  const g = mesh.object.geometry
++  const blocks: THREE.Box3[] = []
++  if (data.bounds && data.bounds.length === 6 * Math.ceil(data.indices.length / indicesPerBlock)) {
++    for (let i = 0; i < data.bounds.length; i += 6) {
++      const box = new THREE.Box3()
++      box.min.fromArray(data.bounds, i)
++      box.max.fromArray(data.bounds, i + 3)
++      blocks.push(box.expandByScalar(0.01))
++    }
++  }
++  const frustum = new THREE.Frustum()
++  const matrix = new THREE.Matrix4()
++  // Submit adjacent visible blocks as one draw, without copying indices.
++  // Clip both ends against the chosen theatre mode, even inside one block.
++  function submit(start: number, end: number) {
++    if (start >= end) return
++    if (!blocks.length) {
++      g.addGroup(start, end - start)
++      return
++    }
++    let run = -1
++    for (let i = Math.floor(start / indicesPerBlock); i * indicesPerBlock < end; i++) {
++      const offset = i * indicesPerBlock
++      if (frustum.intersectsBox(blocks[i])) {
++        if (run < 0) run = Math.max(start, offset)
++      } else if (run >= 0) {
++        g.addGroup(run, offset - run)
++        run = -1
++      }
++    }
++    if (run >= 0) g.addGroup(run, end - run)
++  }
++  function prepare(camera: THREE.Camera, steps: boolean) {
++    frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
++    g.clearGroups()
++    if (steps && data.solidEnd < data.indices.length) {
++      submit(0, data.common)
++      submit(data.solidEnd, data.indices.length)
++    } else submit(0, data.solidEnd)
++  }
++
++  g.clearGroups()
++  g.addGroup(0, data.solidEnd)
++  return { ...mesh, labels: data.labels, prepare }
++}
+diff --git a/src/indoor/scene-motion.ts b/src/indoor/scene-motion.ts
+new file mode 100644
+index 0000000..d58a7d2
+--- /dev/null
++++ b/src/indoor/scene-motion.ts
+@@ -0,0 +1,168 @@
++// SPDX-License-Identifier: Apache-2.0
++import { Box3, MathUtils, Spherical, Vector3, type OrthographicCamera } from 'three'
++
++function orbit(camera: OrthographicCamera, target: Vector3) {
++  return new Spherical().setFromVector3(camera.position.clone().sub(target))
++}
++
++// MapControls owns the requested pose. Keep the pose on screen separate so
++// fast button presses accumulate and a drag can take over at the last paint.
++export function sceneMotion(camera: OrthographicCamera, target: Vector3) {
++  const view = camera.clone()
++  const centre = target.clone()
++  let paintedAt: number | undefined
++  let animation:
++    | {
++        start: number
++        duration: number
++        centre: Vector3
++        orbit: Spherical
++        zoom: number
++        inset: number
++      }
++    | undefined
++
++  function begin(duration: number, now: number) {
++    animation =
++      paintedAt !== undefined && duration > 0
++        ? {
++            // Don't restart the clock at zero on every wheel event when a
++            // stream of notches arrives faster than the display can paint.
++            start: animation ? Math.max(paintedAt, now - 16) : now,
++            duration,
++            centre: centre.clone(),
++            orbit: orbit(view, centre),
++            zoom: view.zoom,
++            inset: view.view?.offsetY ?? 0,
++          }
++        : undefined
++  }
++
++  function advance(now: number, reducedMotion: boolean) {
++    paintedAt = now
++    const from = animation
++    const atGoal =
++      view.position.distanceToSquared(camera.position) < 1e-12 &&
++      centre.distanceToSquared(target) < 1e-12 &&
++      view.zoom === camera.zoom &&
++      view.view?.offsetY === camera.view?.offsetY
++    camera.updateMatrixWorld()
++    view.copy(camera)
++    if (!from || reducedMotion || atGoal || now >= from.start + from.duration) {
++      animation = undefined
++      centre.copy(target)
++      return false
++    }
++    const t = Math.max(0, (now - from.start) / from.duration)
++    const u = 1 - (1 - t) ** 3
++    // Zoom is multiplicative. Interpolating the centre by the change in
++    // world units per pixel keeps the destination steady under a wheel zoom.
++    const ratio = camera.zoom / from.zoom
++    view.zoom = from.zoom * ratio ** u
++    const pan = Math.abs(ratio - 1) < 1e-8 ? u : (1 - from.zoom / view.zoom) / (1 - 1 / ratio)
++    centre.lerpVectors(from.centre, target, pan)
++    const to = orbit(camera, target)
++    const turn = to.theta - from.orbit.theta
++    view.position
++      .setFromSphericalCoords(
++        MathUtils.lerp(from.orbit.radius, to.radius, u),
++        MathUtils.lerp(from.orbit.phi, to.phi, u),
++        from.orbit.theta + Math.atan2(Math.sin(turn), Math.cos(turn)) * u,
++      )
++      .add(centre)
++    view.lookAt(centre)
++    if (view.view) view.view.offsetY = MathUtils.lerp(from.inset, view.view.offsetY, u)
++    view.updateProjectionMatrix()
++    return true
++  }
++
++  function interrupt() {
++    if (!animation) return
++    animation = undefined
++    target.copy(centre)
++    camera.position.copy(view.position)
++    camera.quaternion.copy(view.quaternion)
++    camera.zoom = view.zoom
++    // Keep the same pixels under a finger even halfway through a sheet
++    // transition. The next layout still owns the final viewport offset.
++    const dy = (camera.view?.offsetY ?? 0) - (view.view?.offsetY ?? 0)
++    if (dy) {
++      const shift = new Vector3(0, dy / view.zoom, 0).applyQuaternion(view.quaternion)
++      camera.position.add(shift)
++      target.add(shift)
++    }
++    camera.updateProjectionMatrix()
++    camera.updateMatrixWorld()
++  }
++
++  return { view, begin, advance, interrupt }
++}
++
++// The camera may be tilted, rotated or shifted around a navigation panel.
++// At unit zoom these local coordinates are CSS pixels about the target.
++// Keep the requested close-up unless it would clip a vertex or stop.
++export function routeZoom(
++  camera: OrthographicCamera,
++  centre: Vector3,
++  points: Vector3[],
++  zoom: number,
++  safe: { left: number; right: number; top: number; bottom: number },
++  minimumSpan = 0,
++) {
++  const x = (camera.right - camera.left) / 2 - (camera.view?.offsetX ?? 0)
++  const y = (camera.top - camera.bottom) / 2 - (camera.view?.offsetY ?? 0)
++  const width = Math.max(24, Math.min(x - safe.left, safe.right - x))
++  const height = Math.max(24, Math.min(y - safe.top, safe.bottom - y))
++  const inverse = camera.quaternion.clone().invert()
++  const local = new Vector3()
++  let radiusSquared = 0
++  let limit = Infinity
++  for (const point of points) {
++    local.subVectors(point, centre).applyQuaternion(inverse)
++    radiusSquared = Math.max(radiusSquared, local.x ** 2 + local.y ** 2)
++    if (local.x) limit = Math.min(limit, width / Math.abs(local.x))
++    if (local.y) limit = Math.min(limit, height / Math.abs(local.y))
++  }
++  // Give short, foreshortened legs room for both pins and a visible line.
++  // Keep some hallway context even when the stops share a doorway.
++  if (radiusSquared && minimumSpan)
++    zoom = Math.max(zoom, Math.min(zoom * 2.5, minimumSpan / (2 * Math.sqrt(radiusSquared))))
++  return Math.min(limit, zoom)
++}
++
++export const topInset = 112 // Mode switch and level picker on a phone.
++
++export function routeFrame(
++  camera: OrthographicCamera,
++  points: Vector3[],
++  fitScale: number,
++  bottomInset: number,
++  instruction: boolean,
++) {
++  const w = camera.right - camera.left
++  const h = camera.top - camera.bottom
++  const box = new Box3().setFromPoints(points)
++  const centre = box.getCenter(new Vector3())
++  const span = box.getSize(new Vector3()).length()
++  const phone = w < 768
++  const available = phone ? Math.max(150, h - bottomInset - topInset) : h
++  const preferred = instruction
++    ? Math.max(fitScale * 1.75, (Math.min(w, h) * 0.65) / Math.max(18, span))
++    : Math.max(fitScale * 1.65, (Math.min(w, available) * 0.72) / Math.max(24, span))
++  // Leave room for pins, level and camera controls, and the directions card.
++  const desktopTop = w < 936 ? 152 : 96
++  const scale = routeZoom(
++    camera,
++    centre,
++    points,
++    preferred,
++    {
++      left: phone ? 32 : 420,
++      right: w - (phone ? 76 : 86),
++      top: phone ? topInset + 20 : desktopTop,
++      bottom: phone ? h - bottomInset - 20 : h - 80,
++    },
++    instruction ? 0 : 48,
++  )
++  return { centre, scale }
++}
+diff --git a/src/indoor/scene-route.ts b/src/indoor/scene-route.ts
+new file mode 100644
+index 0000000..890dc64
+--- /dev/null
++++ b/src/indoor/scene-route.ts
+@@ -0,0 +1,85 @@
++// SPDX-License-Identifier: Apache-2.0
++export type Pixel = [number, number]
++type Stop = {
++  label: string
++  point: Pixel
++  radius: number
++  caption?: Pixel
++}
++export type ProjectedRoute = {
++  segments: Pixel[][]
++  stops: Stop[]
++  step: Pixel[]
++}
++
++// Reserve lift buttons and A/B markers before placing transfer captions.
++// Only the screen label moves. Its leader still ends at the measured stop.
++export function placeStops(
++  route: ProjectedRoute,
++  lifts: Pixel[],
++  visible: { left: number; top: number; right: number; bottom: number },
++) {
++  const placed: Stop[] = []
++  const path = { ...route, stops: [] }
++  const clear = (u: number, v: number, radius: number) =>
++    !placed.some((other) => {
++      const [a, b] = other.caption ?? other.point
++      return Math.abs(u - a) < radius + other.radius + 3 && Math.abs(v - b) < 26
++    }) && !lifts.some(([a, b]) => Math.abs(u - a) < radius + 16 && Math.abs(v - b) < 28)
++  for (const stop of [...route.stops].sort((a, b) => a.label.length - b.label.length)) {
++    const {
++      point: [x, y],
++      radius,
++    } = stop
++    stop.caption = undefined
++    if (!clear(x, y, radius)) {
++      const gap = radius + 23
++      const options: Pixel[] = [
++        [x, y - 33],
++        [x, y + 33],
++        [x - gap, y],
++        [x + gap, y],
++        [x - gap, y - 33],
++        [x + gap, y - 33],
++        [x - gap, y + 33],
++        [x + gap, y + 33],
++      ]
++      const space = options.filter(
++        ([u, v]) =>
++          u - radius >= visible.left &&
++          u + radius <= visible.right &&
++          v - 12 >= visible.top &&
++          v + 12 <= visible.bottom &&
++          clear(u, v, radius),
++      )
++      stop.caption = space.find(([u, v]) => !overlapsRoute(path, u, v, radius)) ?? space[0]
++    }
++    placed.push(stop)
++  }
++}
++
++// The line, stops and instruction ring take priority over room captions.
++// Test each segment separately, including its white border. The gap between
++// two visits to a floor must stay empty, even if the endpoints are nearby.
++export function overlapsRoute(route: ProjectedRoute, x: number, y: number, halfWidth: number) {
++  for (const { point, radius, caption } of route.stops) {
++    const [a, b] = caption ?? point
++    if (Math.abs(a - x) < halfWidth + radius + 2 && Math.abs(b - y) < 24) return true
++  }
++  const cue = route.step[0]
++  if (cue && Math.abs(cue[0] - x) < halfWidth + 19 && Math.abs(cue[1] - y) < 29) return true
++  // Separating axes of the caption rectangle and the line segment.
++  const w = halfWidth + 5,
++    h = 15
++  for (const points of route.segments) {
++    for (let i = 1; i < points.length; i++) {
++      const [a, b] = points[i - 1],
++        [c, d] = points[i]
++      if (Math.max(a, c) < x - w || Math.min(a, c) > x + w || Math.max(b, d) < y - h || Math.min(b, d) > y + h) continue
++      const dx = c - a,
++        dy = d - b
++      if (Math.abs(dx * (y - b) - dy * (x - a)) <= Math.abs(dx) * h + Math.abs(dy) * w) return true
++    }
++  }
++  return false
++}
+diff --git a/src/local-scene.ts b/src/local-scene.ts
+index 79e6573..e0ee904 100644
+--- a/src/local-scene.ts
++++ b/src/local-scene.ts
+@@ -77,6 +77,8 @@ export function localFitZoom(
+
+ export interface LocalSceneOptions {
+   label: string
++  /** Stable input area when the drawing canvas is transformed during gestures. */
++  input?: HTMLElement
+   onChange: () => void
+   near?: number
+   far?: number
+@@ -100,6 +102,7 @@ export const facing = (x: number, z: number) => Math.atan2(-x, -z)
+ /** The host schedules renders and owns the meshes. One canvas serves both plan and oblique views. */
+ export function createLocalScene({
+   label,
++  input,
+   onChange,
+   near = 0.1,
+   far = 10000,
+@@ -111,7 +114,7 @@ export function createLocalScene({
+   canvas.setAttribute('aria-label', label)
+   const scene = new THREE.Scene()
+   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, near, far)
+-  const controls = new MapControls(camera, canvas)
++  const controls = new MapControls(camera, input ?? canvas)
+   controls.zoomToCursor = true
+   controls.minPolarAngle = minTilt
+   controls.maxPolarAngle = maxTilt
+@@ -238,12 +241,12 @@ export function createLocalScene({
+       const ndc = new THREE.Vector3(...point).project(camera)
+       return [((1 + ndc.x) * width) / 2, ((1 - ndc.y) * height) / 2]
+     },
+-    pick(object: THREE.Object3D, x: number, y: number): THREE.Vector3 | undefined {
+-      ray.setFromCamera(new THREE.Vector2((2 * x) / width - 1, 1 - (2 * y) / height), camera)
++    pick(object: THREE.Object3D, x: number, y: number, view = camera): THREE.Vector3 | undefined {
++      ray.setFromCamera(new THREE.Vector2((2 * x) / width - 1, 1 - (2 * y) / height), view)
+       return ray.intersectObject(object, true)[0]?.point
+     },
+-    render() {
+-      renderer.render(scene, camera)
++    render(view = camera) {
++      renderer.render(scene, view)
+     },
+     /** Upload a new mesh before the first visible frame. */
+     warm() {

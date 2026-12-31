@@ -14,6 +14,7 @@ import {
 import { campusRevision } from "./revision";
 import { stacks, floors, floorAt } from "./venue";
 import directory from "./directory.json";
+import places from "./scene/places.json";
 
 const urls = import.meta.glob<string>("./scene/*.bin", {
   query: "?url&no-inline",
@@ -90,6 +91,8 @@ export function createCampusView(
     projection,
     loadDrawing: drawings.loadDrawing,
     roomLabels,
+    roomNumber: (floor, key) =>
+      places.find((p) => p.floor === floor && p.key === key)?.number,
     labelColor: (floor, text) => labelColors.get(floor + "/" + text),
     labels: { scene: "3D campus map", plan: "Simple 2D campus map" },
     bearing: { landscape: -1.19, portrait: -0.16 },

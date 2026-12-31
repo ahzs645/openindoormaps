@@ -1,4 +1,5 @@
 .scene-viewport,
+.scene-surface,
 .scene-viewport canvas {
   position: absolute;
   inset: 0;
@@ -13,6 +14,9 @@
 }
 .scene-viewport canvas:active {
   cursor: grabbing;
+}
+.scene-viewport {
+  isolation: isolate;
 }
 /* The overlay canvas above the markers keeps directions legible. */
 .scene-lifts {
@@ -67,6 +71,9 @@
 .scene-lift[aria-expanded="true"] span {
   display: block;
 }
-.scene-lift[aria-expanded="true"] {
+.scene-lift.scene-transfer {
   z-index: 1;
+}
+.scene-lift[aria-expanded="true"] {
+  z-index: 2;
 }

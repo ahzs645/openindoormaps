@@ -22,6 +22,8 @@ export interface LocalFrame {
 export declare function localFitZoom(geometry: THREE.BufferGeometry, camera: THREE.OrthographicCamera, frame: Pick<LocalFrame, 'width' | 'height'>): number;
 export interface LocalSceneOptions {
     label: string;
+    /** Stable input area when the drawing canvas is transformed during gestures. */
+    input?: HTMLElement;
     onChange: () => void;
     near?: number;
     far?: number;
@@ -40,7 +42,7 @@ export interface LocalPose {
 /** The azimuth that puts a direction across the ground at the top of the screen. */
 export declare const facing: (x: number, z: number) => number;
 /** The host schedules renders and owns the meshes. One canvas serves both plan and oblique views. */
-export declare function createLocalScene({ label, onChange, near, far, minTilt, maxTilt, }: LocalSceneOptions): {
+export declare function createLocalScene({ label, input, onChange, near, far, minTilt, maxTilt, }: LocalSceneOptions): {
     canvas: HTMLCanvasElement;
     scene: THREE.Scene<THREE.Object3DEventMap>;
     camera: THREE.OrthographicCamera;
@@ -53,8 +55,8 @@ export declare function createLocalScene({ label, onChange, near, far, minTilt, 
     setPlan(plan: boolean, obliqueTilt?: number): void;
     tiltBy(delta: number): void;
     project(point: readonly [number, number, number]): [number, number];
-    pick(object: THREE.Object3D, x: number, y: number): THREE.Vector3 | undefined;
-    render(): void;
+    pick(object: THREE.Object3D, x: number, y: number, view?: THREE.OrthographicCamera): THREE.Vector3 | undefined;
+    render(view?: THREE.OrthographicCamera): void;
     /** Upload a new mesh before the first visible frame. */
     warm(): void;
     dispose(): void;

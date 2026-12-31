@@ -58,13 +58,13 @@ export function localFitZoom(geometry, camera, frame) {
 /** The azimuth that puts a direction across the ground at the top of the screen. */
 export const facing = (x, z) => Math.atan2(-x, -z);
 /** The host schedules renders and owns the meshes. One canvas serves both plan and oblique views. */
-export function createLocalScene({ label, onChange, near = 0.1, far = 10000, minTilt = 0.01, maxTilt = Math.PI / 2, }) {
+export function createLocalScene({ label, input, onChange, near = 0.1, far = 10000, minTilt = 0.01, maxTilt = Math.PI / 2, }) {
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     const canvas = renderer.domElement;
     canvas.setAttribute('aria-label', label);
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, near, far);
-    const controls = new MapControls(camera, canvas);
+    const controls = new MapControls(camera, input ?? canvas);
     controls.zoomToCursor = true;
     controls.minPolarAngle = minTilt;
     controls.maxPolarAngle = maxTilt;
@@ -191,12 +191,12 @@ export function createLocalScene({ label, onChange, near = 0.1, far = 10000, min
             const ndc = new THREE.Vector3(...point).project(camera);
             return [((1 + ndc.x) * width) / 2, ((1 - ndc.y) * height) / 2];
         },
-        pick(object, x, y) {
-            ray.setFromCamera(new THREE.Vector2((2 * x) / width - 1, 1 - (2 * y) / height), camera);
+        pick(object, x, y, view = camera) {
+            ray.setFromCamera(new THREE.Vector2((2 * x) / width - 1, 1 - (2 * y) / height), view);
             return ray.intersectObject(object, true)[0]?.point;
         },
-        render() {
-            renderer.render(scene, camera);
+        render(view = camera) {
+            renderer.render(scene, view);
         },
         /** Upload a new mesh before the first visible frame. */
         warm() {
