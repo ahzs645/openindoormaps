@@ -1,9 +1,6 @@
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { gunzipSync, strFromU8 } from "fflate";
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex } from "@noble/hashes/utils.js";
 import { loadExcludedStairs } from "../indoor-project/stair-exclusions";
 import {
   campusFilterHandoff,
@@ -17,28 +14,6 @@ import {
 } from "../indoor-project/campus-link";
 import "./campus.css";
 
-async function loadAtlas(
-  hash: string,
-  signal: AbortSignal,
-  excluded?: readonly number[],
-) {
-  const result = await fetch(asset, { signal });
-  if (!result.ok) throw new Error("Missing map");
-  const bytes = new Uint8Array(await result.arrayBuffer());
-  if (
-    !matchesCampusSource(manifest.source) ||
-    bytesToHex(sha256(bytes)) !== manifest.asset
-  )
-    throw new Error("Invalid campus package");
-  const content = strFromU8(gunzipSync(bytes));
-  const key = "/*CAMPUS_HANDOFF*/location.hash";
-  if (content.split(key).length !== 2) throw new Error("Incompatible viewer");
-  const excludedIds =
-    excluded ?? loadExcludedStairs(manifest.source.modelSha256);
-  const handoff = campusFilterHandoff(hash, excludedIds, loadCampusFilters());
-  return content.replace(key, () => handoff);
-}
-
 export function CampusViewer({
   search,
   excluded,
@@ -51,13 +26,27 @@ export function CampusViewer({
   const hash = campusViewerHash(search);
   const frame = useRef<HTMLIFrameElement>(null);
   const [state, setState] = useState<"busy" | "ready" | "failed">("busy");
-  const [doc, setDoc] = useState<string>();
+  const [atlasUrl, setAtlasUrl] = useState<string>();
   const [retry, tryAgain] = useState(0);
   useEffect(() => {
     if (hash === null) return;
-    const controller = new AbortController();
+    let loader: Worker | undefined;
+    let closed = false;
+    let url: string | undefined;
+    function stop() {
+      closed = true;
+      loader?.terminate();
+    }
+    function finish(content: Blob | null) {
+      if (closed) return;
+      stop();
+      if (content) {
+        url = URL.createObjectURL(content);
+        setAtlasUrl(url);
+      } else setState("failed");
+    }
     setState("busy");
-    setDoc(undefined);
+    setAtlasUrl(undefined);
     const receive = (e: MessageEvent) => {
       if (
         !frame.current ||
@@ -70,15 +59,31 @@ export function CampusViewer({
       if (e.data === "unbc:back") onBack?.();
     };
     window.addEventListener("message", receive);
-    void loadAtlas(hash, controller.signal, excluded)
-      .then((s) => {
-        if (!controller.signal.aborted) setDoc(s);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setState("failed");
+    try {
+      if (!matchesCampusSource(manifest.source))
+        throw new Error("Invalid campus package");
+      const stairs =
+        excluded ?? loadExcludedStairs(manifest.source.modelSha256);
+      const handoff = campusFilterHandoff(hash, stairs, loadCampusFilters());
+      loader = new Worker(new URL("scene.worker.ts", import.meta.url), {
+        type: "module",
       });
+      loader.addEventListener(
+        "message",
+        ({ data }: MessageEvent<Blob | null>) => finish(data),
+      );
+      loader.addEventListener("error", () => finish(null));
+      loader.postMessage({
+        url: new URL(asset, location.href).href,
+        hash: manifest.asset,
+        handoff,
+      });
+    } catch {
+      finish(null);
+    }
     return () => {
-      controller.abort();
+      stop();
+      if (url) URL.revokeObjectURL(url);
       window.removeEventListener("message", receive);
     };
   }, [hash, retry, onBack, excluded]);
@@ -105,12 +110,12 @@ export function CampusViewer({
         </span>
       </div>
       <div className="campus-map-body">
-        {hash !== null && doc && state !== "failed" && (
+        {hash !== null && atlasUrl && state !== "failed" && (
           <iframe
             sandbox="allow-scripts"
             ref={frame}
             title="UNBC central hallways and directions"
-            srcDoc={doc}
+            src={atlasUrl}
           />
         )}
         {hash === null && (
